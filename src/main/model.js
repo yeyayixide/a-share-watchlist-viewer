@@ -1,0 +1,193 @@
+'use strict';
+
+/**
+ * 数据模型规范化（纯函数，无 IO）。
+ * `normalizeData` 是所有读盘与导入的唯一入口：单条非法只丢该条，不整份拒绝。
+ */
+
+const { normalizeCode } = require('../shared/codes.js');
+const {
+  POLL_OPTIONS,
+  DEFAULT_POLL_MS,
+  MAX_CAPSULE_CODES,
+  MAX_NOTE_LEN,
+  COLOR_MODES,
+  SCHEMA_VERSION,
+} = require('../shared/constants.js');
+
+const NAME_MAX = 64;
+const CATEGORY_NAME_MAX = 32;
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** 剥控制字符（保留 \n），去首尾空白，限长；非字符串返回 '' */
+function cleanText(raw, max) {
+  if (typeof raw !== 'string') return '';
+  const stripped = raw.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '');
+  const trimmed = stripped.trim();
+  return trimmed.slice(0, max);
+}
+
+/** 名称：单行，剥控制字符，限 64 字 */
+function cleanName(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, NAME_MAX);
+}
+
+/**
+ * 备注规范化：剥控制字符（保留换行）、去首尾空白、截断 200 字。
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function normalizeNote(raw) {
+  return cleanText(raw, MAX_NOTE_LEN);
+}
+
+const isoOr = (v, fallback) => {
+  if (typeof v !== 'string') return fallback;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : fallback;
+};
+
+/**
+ * 空态数据。
+ * @returns {object}
+ */
+function defaultData() {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    categories: [],
+    stocks: [],
+    settings: {
+      pollMs: DEFAULT_POLL_MS,
+      colorMode: 'red-up',
+      capsule: { enabled: true, codes: [] },
+    },
+  };
+}
+
+/** 规范化一条分类；非法返回 null */
+function normalizeCategory(raw, index) {
+  if (!isPlainObject(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id) return null;
+  const name = cleanText(raw.name, CATEGORY_NAME_MAX);
+  if (!name) return null;
+  const sort = Number.isSafeInteger(raw.sort) ? raw.sort : index + 1;
+  return { id, name, sort };
+}
+
+/** 规范化一条自选股；非法返回 null */
+function normalizeStock(raw, index) {
+  if (!isPlainObject(raw)) return null;
+
+  const normalized = normalizeCode(typeof raw.code === 'string' ? raw.code : raw.id);
+  if (!normalized) return null;
+
+  // 身份以号段推导为准，不信任存储里的 id/market 字段
+  const categoryId = typeof raw.categoryId === 'string' && raw.categoryId.trim() !== ''
+    ? raw.categoryId.trim()
+    : null;
+
+  return {
+    id: normalized.id,
+    code: normalized.code,
+    name: cleanName(raw.name) || normalized.code,
+    categoryId,
+    note: normalizeNote(raw.note),
+    sort: Number.isSafeInteger(raw.sort) ? raw.sort : index + 1,
+    addedAt: isoOr(raw.addedAt, new Date(0).toISOString()),
+  };
+}
+
+/** 规范化 settings */
+function normalizeSettings(raw, validStockIds) {
+  const base = defaultData().settings;
+  if (!isPlainObject(raw)) return base;
+
+  const pollMs = POLL_OPTIONS.includes(raw.pollMs) ? raw.pollMs : DEFAULT_POLL_MS;
+  const colorMode = COLOR_MODES.includes(raw.colorMode) ? raw.colorMode : 'red-up';
+
+  const capsuleRaw = isPlainObject(raw.capsule) ? raw.capsule : {};
+  const enabled = capsuleRaw.enabled !== false; // 缺省即开，仅显式 false 关
+  const codes = Array.isArray(capsuleRaw.codes)
+    ? capsuleRaw.codes.filter((id) => typeof id === 'string' && validStockIds.has(id)).slice(0, MAX_CAPSULE_CODES)
+    : [];
+
+  return { pollMs, colorMode, capsule: { enabled, codes } };
+}
+
+/**
+ * 规范化整份数据。
+ * @param {unknown} raw
+ * @returns {{ data: object, dropped: number }}
+ * @throws {Error} schemaVersion 高于当前版本时
+ */
+function normalizeData(raw) {
+  if (!isPlainObject(raw)) return { data: defaultData(), dropped: 0 };
+
+  if (raw.schemaVersion != null) {
+    const v = raw.schemaVersion;
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+      return { data: defaultData(), dropped: 0 };
+    }
+    if (v > SCHEMA_VERSION) {
+      throw new Error(`schemaVersion ${v} 高于当前支持的 ${SCHEMA_VERSION}，拒绝加载以免损坏数据`);
+    }
+  }
+
+  let dropped = 0;
+
+  // 分类：丢弃非法、去重 id、按 sort 升序
+  const categories = [];
+  const categoryIds = new Set();
+  const rawCategories = Array.isArray(raw.categories) ? raw.categories : [];
+  rawCategories.forEach((c, i) => {
+    const category = normalizeCategory(c, i);
+    if (!category || categoryIds.has(category.id)) {
+      dropped++;
+      return;
+    }
+    categoryIds.add(category.id);
+    categories.push(category);
+  });
+  categories.sort((a, b) => a.sort - b.sort);
+
+  // 股票：丢弃非法、去重 id、categoryId 指向不存在的分类则置 null
+  const stocks = [];
+  const stockIds = new Set();
+  const rawStocks = Array.isArray(raw.stocks) ? raw.stocks : [];
+  rawStocks.forEach((s, i) => {
+    const stock = normalizeStock(s, i);
+    if (!stock || stockIds.has(stock.id)) {
+      dropped++;
+      return;
+    }
+    if (stock.categoryId !== null && !categoryIds.has(stock.categoryId)) {
+      stock.categoryId = null;
+    }
+    stockIds.add(stock.id);
+    stocks.push(stock);
+  });
+  stocks.sort((a, b) => a.sort - b.sort);
+
+  return {
+    data: {
+      schemaVersion: SCHEMA_VERSION,
+      categories,
+      stocks,
+      settings: normalizeSettings(raw.settings, stockIds),
+    },
+    dropped,
+  };
+}
+
+module.exports = {
+  normalizeData,
+  defaultData,
+  normalizeNote,
+  normalizeCategory,
+  normalizeStock,
+  cleanName,
+  SCHEMA_VERSION,
+};

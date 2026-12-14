@@ -1,0 +1,135 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { normalizeData, defaultData, normalizeNote, SCHEMA_VERSION } = require('../src/main/model.js');
+
+const stock = (over = {}) => ({
+  id: 'sh600519',
+  code: '600519',
+  name: '贵州茅台',
+  categoryId: null,
+  note: '',
+  sort: 1,
+  addedAt: '2026-01-01T00:00:00.000Z',
+  ...over,
+});
+
+test('空/非法输入返回空态', () => {
+  for (const bad of [null, undefined, 42, 'x', []]) {
+    const { data } = normalizeData(bad);
+    assert.deepEqual(data.stocks, [], `stocks 应为空: ${JSON.stringify(bad)}`);
+    assert.deepEqual(data.categories, []);
+    assert.equal(data.schemaVersion, SCHEMA_VERSION);
+  }
+});
+
+test('defaultData 结构完整', () => {
+  const d = defaultData();
+  assert.equal(d.schemaVersion, 1);
+  assert.deepEqual(d.stocks, []);
+  assert.deepEqual(d.categories, []);
+  assert.equal(d.settings.pollMs, 15000);
+  assert.equal(d.settings.colorMode, 'red-up');
+  assert.deepEqual(d.settings.capsule, { enabled: true, codes: [] });
+});
+
+test('单条非法只丢该条，其余保留', () => {
+  const { data, dropped } = normalizeData({
+    stocks: [
+      stock(),
+      { id: 'bad', code: '510300' }, // 非 A 股
+      stock({ id: 'sz000001', code: '000001', name: '平安银行', sort: 2 }),
+    ],
+    categories: [],
+    settings: {},
+  });
+  assert.equal(data.stocks.length, 2);
+  assert.equal(dropped, 1);
+});
+
+test('重复 id 保留第一条', () => {
+  const { data } = normalizeData({
+    stocks: [stock({ name: '甲' }), stock({ name: '乙', sort: 2 })],
+  });
+  assert.equal(data.stocks.length, 1);
+  assert.equal(data.stocks[0].name, '甲');
+});
+
+test('schemaVersion 高于当前时抛出', () => {
+  assert.throws(() => normalizeData({ schemaVersion: 99, stocks: [], categories: [] }), /schemaVersion/);
+});
+
+test('note 剥控制字符、保留换行、截断 200 字', () => {
+  assert.equal(normalizeNote('a\u0000b\nc'), 'ab\nc');
+  assert.equal(normalizeNote('x'.repeat(300)).length, 200);
+  assert.equal(normalizeNote(null), '');
+  assert.equal(normalizeNote(undefined), '');
+  assert.equal(normalizeNote(123), '');
+});
+
+test('sort 非法时按数组下标重排', () => {
+  const { data } = normalizeData({
+    stocks: [
+      stock({ sort: 'oops' }),
+      stock({ id: 'sz000001', code: '000001', name: 'B', sort: null }),
+    ],
+  });
+  assert.deepEqual(data.stocks.map((s) => s.sort), [1, 2]);
+});
+
+test('分类被引用但不存在时股票转为未分类', () => {
+  const { data } = normalizeData({
+    categories: [],
+    stocks: [stock({ categoryId: 'c_gone' })],
+  });
+  assert.equal(data.stocks[0].categoryId, null);
+});
+
+test('分类存在时归属保留', () => {
+  const { data } = normalizeData({
+    categories: [{ id: 'c_1', name: '核心', sort: 1 }],
+    stocks: [stock({ categoryId: 'c_1' })],
+  });
+  assert.equal(data.stocks[0].categoryId, 'c_1');
+});
+
+test('pollMs 非法回落默认 15000，合法值保留', () => {
+  assert.equal(normalizeData({ settings: { pollMs: 777 } }).data.settings.pollMs, 15000);
+  assert.equal(normalizeData({ settings: { pollMs: 30000 } }).data.settings.pollMs, 30000);
+});
+
+test('colorMode 白名单', () => {
+  assert.equal(normalizeData({ settings: { colorMode: 'green-up' } }).data.settings.colorMode, 'green-up');
+  assert.equal(normalizeData({ settings: { colorMode: 'nonsense' } }).data.settings.colorMode, 'red-up');
+});
+
+test('capsule.codes 过滤掉不在自选中的 id，且最多 8 个', () => {
+  const many = Array.from({ length: 12 }, (_, i) => stock({
+    id: `sh60051${String(i).padStart(1, '0')}`,
+    code: `60051${i}`,
+    sort: i,
+  }));
+  const { data } = normalizeData({
+    stocks: [stock(), ...many],
+    settings: { capsule: { enabled: true, codes: ['sh600519', 'sz000001', ...many.map((s) => s.id)] } },
+  });
+  assert.equal(data.settings.capsule.codes.includes('sz000001'), false, '不在自选的应被过滤');
+  assert.ok(data.settings.capsule.codes.length <= 8);
+  assert.equal(data.settings.capsule.codes[0], 'sh600519');
+});
+
+test('分类名剥控制字符并限长', () => {
+  const { data } = normalizeData({
+    categories: [{ id: 'c_1', name: '  核心\u0000持仓  ', sort: 1 }],
+  });
+  assert.equal(data.categories[0].name, '核心持仓');
+});
+
+test('空名分类被丢弃', () => {
+  const { data, dropped } = normalizeData({
+    categories: [{ id: 'c_1', name: '   ', sort: 1 }],
+  });
+  assert.equal(data.categories.length, 0);
+  assert.equal(dropped, 1);
+});
