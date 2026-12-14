@@ -3,27 +3,36 @@
 /**
  * 轮询调度与退避。
  *
- * 间隔合并规则（规格 5.4）：可见性倍数与休市倍数取**最大**，再乘失败退避倍数，最后钳到 60 秒。
+ * 间隔合并规则（规格 5.4）：可见性倍数与失败退避倍数相乘，再钳到 60 秒。
+ * 自动刷新只在 9:15–11:30、13:00–15:30 内进行，其余时段完全停发请求，
+ * 到下一个时段起点由边界唤醒自动恢复。
  * 用 setTimeout 递归调度而非 setInterval：每次调度前重算间隔，参数变化即时生效。
  * 轮内快照缓存：距上次成功不足当前间隔则复用，不重复请求。
  */
 
-const { isTradingTime, BACKOFF_CAP_MS, DEFAULT_POLL_MS } = require('../shared/constants.js');
+const {
+  isPollingWindow,
+  msUntilPollingWindow,
+  BACKOFF_CAP_MS,
+  DEFAULT_POLL_MS,
+} = require('../shared/constants.js');
 
 /**
  * 计算下一次轮询间隔。
- * @param {{ pollMs: number, trading: boolean, mainVisible: boolean, capsuleVisible: boolean, failures: number }} p
+ * @param {{ pollMs: number, inWindow?: boolean, mainVisible: boolean, capsuleVisible: boolean, failures: number }} p
  * @returns {number|null} null 表示暂停
  */
-function computeInterval({ pollMs, trading, mainVisible, capsuleVisible, failures }) {
+function computeInterval({ pollMs, inWindow = true, mainVisible, capsuleVisible, failures }) {
   if (!mainVisible && !capsuleVisible) return null;
+
+  // 非自动刷新时段：一个请求都不发（含午休、收盘后、周末）
+  if (!inWindow) return null;
 
   const base = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : DEFAULT_POLL_MS;
 
-  // 可见性与休市：取最大倍数，不累乘
+  // 可见性：主窗隐藏但胶囊可见时放慢一倍
   let multiplier = 1;
   if (!mainVisible && capsuleVisible) multiplier = Math.max(multiplier, 2);
-  if (!trading) multiplier = Math.max(multiplier, 4);
 
   // 失败退避：2 次 ×2，3 次及以上 ×4
   const f = Number.isFinite(failures) ? failures : 0;
@@ -73,7 +82,13 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
   const warn = (...args) => { try { logger?.warn?.(...args); } catch { /* 静默 */ } };
 
   function currentInterval() {
-    const data = { pollMs: optsPollMs(), trading: isTradingTime(now()), mainVisible, capsuleVisible, failures: consecutiveFailures };
+    const data = {
+      pollMs: optsPollMs(),
+      inWindow: isPollingWindow(now()),
+      mainVisible,
+      capsuleVisible,
+      failures: consecutiveFailures,
+    };
     return computeInterval(data);
   }
 
@@ -115,11 +130,29 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
     }
   }
 
+  /**
+   * 安排一次「时段起点唤醒」。分段最长 1 小时，避免跨周末/长假时定时器过久。
+   * 醒来看是否已进入刷新时段：进了就正常排轮询，没进继续等。
+   */
+  function armWindowWake() {
+    const wait = msUntilPollingWindow(now());
+    const delay = wait > 0 ? Math.min(wait, 60 * 60 * 1000) : 60 * 60 * 1000;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!running) return;
+      if (isPollingWindow(now())) schedule();
+      else armWindowWake();
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
   function schedule(delay) {
     if (!running) return;
     const interval = delay === undefined ? currentInterval() : delay;
     if (interval === null) {
-      timer = null; // 暂停：等 setVisible 唤醒
+      timer = null;
+      // 两种 null：①两个窗口都隐藏 → 等 setVisible 唤醒；②非刷新时段 → 排边界唤醒
+      if (mainVisible || capsuleVisible) armWindowWake();
       return;
     }
     timer = setTimeout(async () => {

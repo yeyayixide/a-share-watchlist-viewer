@@ -80,6 +80,56 @@ function isTradingTime(date) {
   return false;
 }
 
+/**
+ * 是否处于「自动刷新时段」：9:15–11:30、13:00–15:30。
+ *
+ * 与 isTradingTime 的差别（刻意分开，不要合并）：
+ *   - 含 9:25–9:30 的竞价结果到开盘的空档：这段时间要刷，才能第一时间看到开盘价；
+ *   - 含 15:00–15:30 的盘后固定价格交易：科创/创业板此时仍在成交；
+ *   - 不含 11:30–13:00 午休：这段一律不刷。
+ * isTradingTime 表示「有没有实时成交」，决定行情状态 live/closed；
+ * isPollingWindow 表示「该不该发请求」，决定轮询开关。
+ *
+ * @param {Date} date 本地时间
+ * @returns {boolean}
+ */
+function isPollingWindow(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  const day = d.getDay();
+  if (day === 0 || day === 6) return false;
+
+  const minutes = d.getHours() * 60 + d.getMinutes();
+  const at = (h, m) => h * 60 + m;
+
+  if (minutes >= at(9, 15) && minutes <= at(11, 30)) return true;
+  if (minutes >= at(13, 0) && minutes <= at(15, 30)) return true;
+  return false;
+}
+
+/**
+ * 距离下一个刷新时段起点还有多少毫秒；已在时段内返回 0。
+ * 用于非交易时段的边界唤醒：停轮询后必须能在开盘那一刻自己醒过来。
+ * @param {Date} date 本地时间
+ * @returns {number}
+ */
+function msUntilPollingWindow(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isPollingWindow(d)) return 0;
+
+  const base = d.getTime();
+  const starts = [[9, 15], [13, 0]];
+  for (let i = 0; i <= 8; i++) {
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i);
+    const wd = day.getDay();
+    if (wd === 0 || wd === 6) continue;
+    for (const [h, m] of starts) {
+      const t = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m, 0, 0).getTime();
+      if (t > base) return t - base;
+    }
+  }
+  return 60 * 60 * 1000; // 兜底：一小时后重算（覆盖长假等情况）
+}
+
 module.exports = {
   IPC,
   POLL_OPTIONS,
@@ -94,4 +144,6 @@ module.exports = {
   COLOR_MODES,
   SCHEMA_VERSION,
   isTradingTime,
+  isPollingWindow,
+  msUntilPollingWindow,
 };

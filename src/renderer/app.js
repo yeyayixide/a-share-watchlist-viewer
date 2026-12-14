@@ -16,6 +16,7 @@ const state = {
   lastSuccessAt: null,
   consecutiveFailures: 0,
   trading: false,
+  polling: true,
   serverTime: null,
   dataPath: '',
   version: '',
@@ -155,6 +156,8 @@ function applyState(payload) {
   state.lastSuccessAt = payload.lastSuccessAt ?? null;
   state.consecutiveFailures = payload.consecutiveFailures ?? 0;
   state.trading = Boolean(payload.trading);
+  // 兼容旧主进程：字段缺失时按「在刷新时段」处理
+  state.polling = payload.polling !== false;
   state.serverTime = payload.serverTime ?? null;
   state.dataPath = payload.dataPath ?? state.dataPath;
   state.version = payload.version ?? state.version;

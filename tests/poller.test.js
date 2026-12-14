@@ -4,54 +4,97 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { createPoller, computeInterval, computeQuoteStatus } = require('../src/main/poller.js');
+const { isPollingWindow, msUntilPollingWindow } = require('../src/shared/constants.js');
 
-test('computeInterval：全部可见且开市按 pollMs', () => {
+test('computeInterval：全部可见且在刷新时段按 pollMs', () => {
   assert.equal(
-    computeInterval({ pollMs: 15000, trading: true, mainVisible: true, capsuleVisible: true, failures: 0 }),
+    computeInterval({ pollMs: 15000, inWindow: true, mainVisible: true, capsuleVisible: true, failures: 0 }),
     15000,
   );
 });
 
 test('computeInterval：主窗隐藏但胶囊可见 ×2', () => {
   assert.equal(
-    computeInterval({ pollMs: 15000, trading: true, mainVisible: false, capsuleVisible: true, failures: 0 }),
+    computeInterval({ pollMs: 15000, inWindow: true, mainVisible: false, capsuleVisible: true, failures: 0 }),
     30000,
   );
 });
 
-test('computeInterval：休市 ×4', () => {
+test('computeInterval：非刷新时段完全停发', () => {
   assert.equal(
-    computeInterval({ pollMs: 15000, trading: false, mainVisible: true, capsuleVisible: true, failures: 0 }),
-    60000,
+    computeInterval({ pollMs: 15000, inWindow: false, mainVisible: true, capsuleVisible: true, failures: 0 }),
+    null,
+  );
+  assert.equal(
+    computeInterval({ pollMs: 15000, inWindow: false, mainVisible: false, capsuleVisible: true, failures: 0 }),
+    null,
+    '非刷新时段即使胶囊可见也不发请求',
   );
 });
 
 test('computeInterval：两个窗口都隐藏则暂停', () => {
   assert.equal(
-    computeInterval({ pollMs: 15000, trading: true, mainVisible: false, capsuleVisible: false, failures: 0 }),
+    computeInterval({ pollMs: 15000, inWindow: true, mainVisible: false, capsuleVisible: false, failures: 0 }),
     null,
   );
 });
 
-test('computeInterval：多个条件取最大倍数而非相乘', () => {
-  // 隐藏(×2) + 休市(×4) → 取 ×4 = 60000，不是 ×8
+test('computeInterval：隐藏 + 失败退避相乘', () => {
+  // 隐藏(×2) × 失败 3 次(×4) = ×8 → 120000，钳到 60000
   assert.equal(
-    computeInterval({ pollMs: 15000, trading: false, mainVisible: false, capsuleVisible: true, failures: 0 }),
+    computeInterval({ pollMs: 15000, inWindow: true, mainVisible: false, capsuleVisible: true, failures: 3 }),
     60000,
   );
 });
 
 test('computeInterval：失败退避 ×2 / ×4，上限 60 秒', () => {
-  const base = { pollMs: 15000, trading: true, mainVisible: true, capsuleVisible: true };
+  const base = { pollMs: 15000, inWindow: true, mainVisible: true, capsuleVisible: true };
   assert.equal(computeInterval({ ...base, failures: 1 }), 15000, '失败 1 次不放大');
   assert.equal(computeInterval({ ...base, failures: 2 }), 30000);
   assert.equal(computeInterval({ ...base, failures: 3 }), 60000);
   assert.equal(
-    computeInterval({ pollMs: 60000, trading: false, mainVisible: true, capsuleVisible: true, failures: 5 }),
+    computeInterval({ pollMs: 60000, inWindow: true, mainVisible: true, capsuleVisible: true, failures: 5 }),
     60000,
     '不应超过 60 秒上限',
   );
 });
+
+/* ------------------------------------------------------------ 刷新时段判定 */
+
+const at = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi, 0, 0);
+
+test('isPollingWindow：9:15–11:30 与 13:00–15:30 为真', () => {
+  const day = [2026, 12, 14]; // 周一
+  const truthy = [[9, 15], [9, 20], [9, 25], [9, 26], [9, 30], [10, 0], [11, 30], [13, 0], [14, 0], [15, 0], [15, 30]];
+  for (const [h, mi] of truthy) {
+    assert.equal(isPollingWindow(at(...day, h, mi)), true, `${h}:${mi} 应刷新`);
+  }
+  const falsy = [[9, 14], [11, 31], [12, 0], [12, 59], [15, 31], [16, 0], [20, 0], [0, 0]];
+  for (const [h, mi] of falsy) {
+    assert.equal(isPollingWindow(at(...day, h, mi)), false, `${h}:${mi} 不应刷新`);
+  }
+});
+
+test('isPollingWindow：周末不刷新', () => {
+  assert.equal(isPollingWindow(at(2026, 12, 19, 10, 0)), false, '周六');
+  assert.equal(isPollingWindow(at(2026, 12, 20, 14, 0)), false, '周日');
+});
+
+test('msUntilPollingWindow：时段内为 0，盘前/午休/收盘后指向下一个起点', () => {
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 10, 0)), 0, '时段内');
+
+  // 周一 08:00 → 09:15，75 分钟
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 8, 0)), 75 * 60 * 1000);
+  // 周一 12:00 → 13:00，60 分钟
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 12, 0)), 60 * 60 * 1000);
+  // 周一 16:00 → 次日 09:15，17 小时 15 分
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 16, 0)), (17 * 60 + 15) * 60 * 1000);
+  // 周五 16:00 → 下周一 09:15，65 小时 15 分
+  assert.equal(msUntilPollingWindow(at(2026, 12, 18, 16, 0)), (65 * 60 + 15) * 60 * 1000);
+  // 周六 10:00 → 下周一 09:15，47 小时 15 分
+  assert.equal(msUntilPollingWindow(at(2026, 12, 19, 10, 0)), (47 * 60 + 15) * 60 * 1000);
+});
+
 
 test('computeQuoteStatus：四态与优先级', () => {
   const q = { price: 10 };
@@ -64,6 +107,48 @@ test('computeQuoteStatus：四态与优先级', () => {
 test('computeQuoteStatus：休市与旧数据不并存，拿不到数据只标 stale', () => {
   // 拿不到数据时无从判断是否休市，只能标 stale
   assert.equal(computeQuoteStatus(null, true, false), 'stale');
+});
+
+test('定时轮询：刷新时段内按 pollMs 持续拉取', async () => {
+  let calls = 0;
+  const frozen = at(2026, 12, 14, 10, 0); // 周一 10:00，时段内
+  const p = createPoller({
+    fetchQuotes: async (ids) => {
+      calls++;
+      return new Map(ids.map((id) => [id, { id, price: 10 }]));
+    },
+    getIds: () => ['sh600519'],
+    onQuotes: () => {},
+    now: () => frozen,
+    nowMs: () => frozen.getTime(),
+  });
+  p.setPollMs(20);
+  p.setVisible(true, true);
+  p.start();
+  await new Promise((r) => setTimeout(r, 300));
+  p.stop();
+  assert.ok(calls >= 4, `时段内应持续轮询，实际 ${calls} 次`);
+});
+
+test('定时轮询：非刷新时段只首取一次，之后彻底停发', async () => {
+  let calls = 0;
+  const frozen = at(2026, 12, 14, 22, 0); // 周一 22:00，收盘后
+  const p = createPoller({
+    fetchQuotes: async (ids) => {
+      calls++;
+      return new Map(ids.map((id) => [id, { id, price: 10 }]));
+    },
+    getIds: () => ['sh600519'],
+    onQuotes: () => {},
+    now: () => frozen,
+    nowMs: () => frozen.getTime(),
+  });
+  p.setPollMs(20);
+  p.setVisible(true, true);
+  p.start();
+  await new Promise((r) => setTimeout(r, 300));
+  p.stop();
+  assert.equal(calls, 1, `只有启动首取那一次，实际 ${calls} 次`);
 });
 
 test('成功后失败计数复位', async () => {

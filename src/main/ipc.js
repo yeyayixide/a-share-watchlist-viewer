@@ -14,7 +14,7 @@ const { IPC, SCHEMA_VERSION, CAPSULE_MODES, CAPSULE_FONT_SIZES, CAPSULE_SQUARE_S
 const { normalizeCode } = require('../shared/codes.js');
 const { normalizeData, normalizeCapsuleBg } = require('./model.js');
 const { computeQuoteStatus } = require('./poller.js');
-const { isTradingTime } = require('../shared/constants.js');
+const { isTradingTime, isPollingWindow } = require('../shared/constants.js');
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
 const fail = (error) => ({ ok: false, error: String(error) });
@@ -43,6 +43,8 @@ function buildState({ store, poller, now = () => new Date() }) {
     lastSuccessAt: pollerState.lastSuccessAt,
     consecutiveFailures: pollerState.consecutiveFailures,
     trading,
+    // 是否处于自动刷新时段（9:15–11:30 / 13:00–15:30）；false 时不做任何行情请求
+    polling: isPollingWindow(now()),
     serverTime: now().toISOString(),
     dataPath: store.filePath,
     version: app.getVersion(),

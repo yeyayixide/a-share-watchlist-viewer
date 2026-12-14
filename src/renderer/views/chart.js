@@ -64,14 +64,22 @@ function drawGrid(g, { x0, x1, y0, y1, range, textColor, gridColor }) {
   }
 }
 
+/** 本地今天的 YYYY-MM-DD，用于判断分时序列是不是当日 */
+function todayLocalStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /**
  * 分时图。
  * @param {SVGElement} svg
- * @param {{ points, prevClose, width, height, sessionOpen?, afterHours? }} opts
+ * @param {{ points, prevClose, width, height, sessionOpen?, afterHours?, dataDate? }} opts
  *   sessionOpen 今开（集合竞价成交价，接口不返回竞价逐笔，用它代表竞价时段价格）
  *   afterHours 是否科创板/创业板（15:05–15:30 盘后固定价格交易时段）
+ *   dataDate 该分时序列所属交易日（YYYY-MM-DD），非今日时在图上标注
  */
-export function drawLineChart(svg, { points, prevClose, width, height, sessionOpen, afterHours = false }) {
+export function drawLineChart(svg, { points, prevClose, width, height, sessionOpen, afterHours = false, dataDate = null }) {
   clearSvg(svg);
   if (!Array.isArray(points) || points.length === 0) return false;
 
@@ -145,6 +153,17 @@ export function drawLineChart(svg, { points, prevClose, width, height, sessionOp
   band(0, 15);
   caption(7.5, '集合竞价');
   if (Number.isFinite(sessionOpen)) dottedPriceLine(0, 15, sessionOpen);
+
+  // 序列所属交易日不是今天（竞价时段今天还没数据、或节假日休市）→ 明确标注来源日期，
+  // 否则会把上一交易日的曲线当今日分时看
+  if (dataDate && dataDate !== todayLocalStr()) {
+    const tag = mk('text', {
+      x: x1, y: y0 + 11, fill: textColor, 'font-size': 9,
+      'text-anchor': 'end', opacity: 0.9,
+    });
+    tag.textContent = `${dataDate.slice(5)} 数据`;
+    g.appendChild(tag);
+  }
 
   band(255, AXIS_UNITS);
   const closePrice = pts.length && pts[pts.length - 1].u >= 255 ? pts[pts.length - 1].price : null;

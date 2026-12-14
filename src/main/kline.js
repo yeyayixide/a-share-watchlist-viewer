@@ -38,12 +38,19 @@ function formatHHMM(raw) {
 
 /**
  * 解析分时。
+ *
+ * 注意：该接口只提供连续竞价的逐分钟点，最早一个是 09:30，
+ * 9:15–9:25 的集合竞价过程**没有**数据（腾讯、东财均如此），
+ * 竞价结果只体现为 09:30 那一分钟的价格（= 开盘价）。
+ * 另：响应里 data.date 是这条序列所属交易日，竞价时段（今天还没数据）会返回上一交易日，
+ * 必须透传出去，否则会把昨天的曲线当成今天画。
+ *
  * @param {unknown} json
  * @param {string} id
- * @returns {{ prevClose: number|null, points: { t: string, price: number, volume: number, amount: number }[] }}
+ * @returns {{ prevClose: number|null, date: string|null, points: { t: string, price: number, volume: number, amount: number }[] }}
  */
 function parseMinute(json, id) {
-  const empty = { prevClose: null, points: [] };
+  const empty = { prevClose: null, date: null, points: [] };
   const normalized = normalizeCode(id);
   if (!normalized) return empty;
 
@@ -52,6 +59,10 @@ function parseMinute(json, id) {
 
   const rows = Array.isArray(node.data?.data) ? node.data.data : [];
   if (rows.length === 0) return empty;
+
+  // 序列所属交易日（YYYYMMDD）→ YYYY-MM-DD
+  const rawDate = typeof node.data?.date === 'string' && /^\d{8}$/.test(node.data.date) ? node.data.date : null;
+  const date = rawDate ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : null;
 
   // 昨收在 qt 数组第 4 位
   const qt = node.qt?.[id];
@@ -77,7 +88,7 @@ function parseMinute(json, id) {
     points.push({ t, price, volume, amount });
   }
 
-  return { prevClose, points };
+  return { prevClose, date, points };
 }
 
 /**
@@ -153,8 +164,8 @@ async function fetchChart(id, period, deps = {}) {
 
   if (period === 'minute') {
     const buf = await fetchBuf(MINUTE_URL + id);
-    const { prevClose, points } = parseMinute(JSON.parse(decodeGbk(buf)), id);
-    return { period, adjusted: false, prevClose, points, bars: [] };
+    const { prevClose, date, points } = parseMinute(JSON.parse(decodeGbk(buf)), id);
+    return { period, adjusted: false, prevClose, date, points, bars: [] };
   }
 
   if (!Object.prototype.hasOwnProperty.call(KLINE_LIMIT, period)) {

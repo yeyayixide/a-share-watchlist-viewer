@@ -286,6 +286,8 @@ async function paintChart(stock, state) {
       // 集合竞价段接口不给逐笔，用今开代表竞价成交价；盘后固定价格只有科创/创业板有
       sessionOpen: state.quotes?.[stock.id]?.open ?? null,
       afterHours: /^(688|300|301)/.test(String(stock.code ?? '')),
+      // 序列所属交易日：竞价时段/休市时接口返回上一交易日，图上要标出来
+      dataDate: chart.date ?? null,
     });
   } else {
     drawn = drawCandleChart(svg, {

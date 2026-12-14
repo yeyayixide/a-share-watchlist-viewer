@@ -9,6 +9,15 @@ const { parseMinute, parseKline, calcMA, createChartCache } = require('../src/ma
 
 const fixture = (name) => JSON.parse(readFileSync(join(__dirname, 'fixtures', name), 'utf8'));
 
+test('分时透传序列所属交易日（竞价时段会返回上一交易日）', () => {
+  const json = fixture('tencent-minute.json');
+  const { date } = parseMinute(json, 'sh600519');
+  const raw = json.data.sh600519.data.date;
+  assert.match(raw, /^\d{8}$/);
+  assert.equal(date, `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`);
+  assert.equal(parseMinute({}, 'sh600519').date, null, '无数据时日期为 null');
+});
+
 test('分时成交量做差分转单分钟增量', () => {
   const { points } = parseMinute(fixture('tencent-minute.json'), 'sh600519');
   assert.ok(points.length > 10);

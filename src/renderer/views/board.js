@@ -103,6 +103,10 @@ function paintTopbarMeta(meta, state) {
   if (state.consecutiveFailures > 0) {
     const when = state.lastSuccessAt ? fmtClock(state.lastSuccessAt) : '从未成功';
     meta.appendChild(el('span', '', `行情不可用 · 上次成功 ${when}`));
+  } else if (state.polling === false) {
+    // 非刷新时段（午休 / 收盘后 / 周末）：明确说停在哪，避免用户以为卡住
+    const when = state.lastSuccessAt ? ` · 上次 ${fmtClock(state.lastSuccessAt)}` : '';
+    meta.appendChild(el('span', '', `休市 · 暂停刷新${when}`));
   } else {
     const qTime = state.trading ? '交易中' : '休市';
     meta.appendChild(el('span', '', `${qTime} · 拉取 ${fmtClock(state.lastSuccessAt)}`));
