@@ -608,7 +608,11 @@ function renderAddbar(state, actions) {
 
   const input = el('input');
   input.type = 'text';
-  input.placeholder = '输入代码或名称添加，如 600519 / 贵州茅台';
+  // 提示里点明会加到哪：跟着当前选中的页走，不再二次询问
+  const target = (state.data?.categories ?? []).find((c) => c.id === currentCategoryId(state));
+  input.placeholder = target
+    ? `输入代码或名称，回车加入「${target.name}」，如 600519`
+    : '输入代码或名称添加，如 600519 / 贵州茅台';
   input.autocomplete = 'off';
   input.id = 'add-input';
 
@@ -646,11 +650,9 @@ function renderAddbar(state, actions) {
 
       item.onclick = async () => {
         if (isAdded) return;
-        const catId = await pickTargetCategory(state, item);
-        if (catId === undefined) return;
         input.value = '';
         closeSuggest();
-        await actions.addStock(c.id, catId);
+        await actions.addStock(c.id, currentCategoryId(state));
       };
 
       suggest.appendChild(item);
@@ -679,10 +681,8 @@ function renderAddbar(state, actions) {
       if (ev.key === 'Enter') {
         const q = input.value.trim();
         if (q) {
-          const catId = await pickTargetCategory(state, input);
-          if (catId === undefined) return;
           input.value = '';
-          await actions.addStock(q, catId);
+          await actions.addStock(q, currentCategoryId(state));
         }
       }
       return;
@@ -702,11 +702,9 @@ function renderAddbar(state, actions) {
       if (!c) return;
       const addedIds = new Set(state.data.stocks.map((s) => s.id));
       if (addedIds.has(c.id)) return;
-      const catId = await pickTargetCategory(state, input);
-      if (catId === undefined) return;
       input.value = '';
       closeSuggest();
-      await actions.addStock(c.id, catId);
+      await actions.addStock(c.id, currentCategoryId(state));
     } else if (ev.key === 'Escape') {
       closeSuggest();
     }
@@ -779,6 +777,17 @@ function confirmDialog(message) {
 }
 
 /** 选择目标分类：弹出菜单。返回分类 id / null（不分类）/ undefined（取消） */
+/**
+ * 新增自选时该落到哪个分类：跟着当前选中的页走，不再弹选择框。
+ * 分类页 → 该分类；全部 / 未分类 → 不分类（之后可用行内「改分类」调整）。
+ */
+function currentCategoryId(state) {
+  const tab = state.activeTab;
+  if (tab === TAB_ALL || tab === TAB_UNCATEGORIZED) return null;
+  return (state.data?.categories ?? []).some((c) => c.id === tab) ? tab : null;
+}
+
+/** 行内「改分类」用的选择菜单：返回分类 id / null（不分类）/ undefined（取消） */
 function pickTargetCategory(state, anchor, currentId = null) {
   const cats = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
   // 一个分类都没有时不必打断用户，直接归入「不分类」

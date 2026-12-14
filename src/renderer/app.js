@@ -59,7 +59,8 @@ const actions = {
   },
   async addStock(code, categoryId) {
     const res = await window.api.addStock(code, categoryId);
-    if (res?.ok) toast('已加入自选');
+    const cat = (state.data?.categories ?? []).find((c) => c.id === categoryId);
+    if (res?.ok) toast(cat ? `已加入自选 · ${cat.name}` : '已加入自选');
     else if (res.error === 'no-quote') toast('无法获取行情，未加入', 'error');
     else if (res.error === 'already-exists') toast('已在自选中', 'error');
     else toast(res.error ?? '加入失败', 'error');
