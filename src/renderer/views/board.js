@@ -7,7 +7,6 @@
  */
 
 const TAB_ALL = 'all';
-const TAB_UNCATEGORIZED = '__uncategorized__';
 
 // 与 shared/constants.js 的 MAX_CAPSULE_CODES 保持一致（渲染层无法 require CJS）
 const MAX_CAPSULE_CODES = 8;
@@ -73,11 +72,15 @@ export function applyColorMode() {
 function stocksOfTab(state) {
   const stocks = [...(state.data?.stocks ?? [])].sort((a, b) => a.sort - b.sort);
   if (state.activeTab === TAB_ALL) return stocks;
-  if (state.activeTab === TAB_UNCATEGORIZED) return stocks.filter((s) => s.categoryId === null);
   return stocks.filter((s) => s.categoryId === state.activeTab);
 }
 
-/** 构建 Tab 定义：全部 + 分类 + 未分类（仅在能与「全部」区分时才出现）+ 新建 */
+/**
+ * 构建 Tab 定义：全部 + 各分类 + 新建。
+ *
+ * 「全部」承担未分类的归宿：没有分类的股票只在「全部」里出现，不再单列「未分类」页签
+ * （那个页签在多分类场景下只会制造噪音，且与「全部」高度重叠）。
+ */
 function buildTabs(state) {
   const stocks = state.data?.stocks ?? [];
   const categories = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
@@ -85,11 +88,6 @@ function buildTabs(state) {
   const tabs = [{ id: TAB_ALL, name: '全部', count: stocks.length }];
   for (const c of categories) {
     tabs.push({ id: c.id, name: c.name, count: stocks.filter((s) => s.categoryId === c.id).length });
-  }
-  // 一只分类都没有时，未分类页与「全部」内容完全一致，纯属噪音，不显示
-  const uncat = stocks.filter((s) => s.categoryId === null).length;
-  if (uncat > 0 && uncat < stocks.length) {
-    tabs.push({ id: TAB_UNCATEGORIZED, name: '未分类', count: uncat });
   }
 
   return tabs;
@@ -138,7 +136,7 @@ function renderTabs(state, actions) {
   const tabs = buildTabs(state);
 
   for (const tab of tabs) {
-    const isCustom = tab.id !== TAB_ALL && tab.id !== TAB_UNCATEGORIZED;
+    const isCustom = tab.id !== TAB_ALL;
     const btn = el('button', 'tab' + (state.activeTab === tab.id ? ' is-active' : ''));
     btn.dataset.tabId = tab.id;
     btn.appendChild(el('span', '', tab.name));
@@ -245,7 +243,7 @@ function showTabMenu(ev, tab, state, actions) {
   menu.appendChild(el('div', 'sep'));
 
   mk('删除分类', async () => {
-    const ok = await confirmDialog(`删除分类「${tab.name}」？\n\n其下股票将转入「未分类」，不会被删除。`);
+    const ok = await confirmDialog(`删除分类「${tab.name}」？\n\n其下股票不会被删除，只是回到「全部」里、不再属于任何分类。`);
     if (ok) {
       await actions.deleteCategory(tab.id);
       if (state.activeTab === tab.id) actions.setActiveTab(TAB_ALL);
@@ -779,11 +777,11 @@ function confirmDialog(message) {
 /** 选择目标分类：弹出菜单。返回分类 id / null（不分类）/ undefined（取消） */
 /**
  * 新增自选时该落到哪个分类：跟着当前选中的页走，不再弹选择框。
- * 分类页 → 该分类；全部 / 未分类 → 不分类（之后可用行内「改分类」调整）。
+ * 分类页 → 该分类；全部 → 不分类，只在「全部」里出现（之后可用行内「改分类」调整）。
  */
 function currentCategoryId(state) {
   const tab = state.activeTab;
-  if (tab === TAB_ALL || tab === TAB_UNCATEGORIZED) return null;
+  if (tab === TAB_ALL) return null;
   return (state.data?.categories ?? []).some((c) => c.id === tab) ? tab : null;
 }
 
@@ -842,7 +840,7 @@ function pickTargetCategory(state, anchor, currentId = null) {
 /* ---------------------------------------------------------------- 导出 */
 
 export function renderBoard(root, state, actions) {
-  // 当前页可能已经不存在（分类被删 / 未分类页不再需要展示），回落「全部」重新渲染
+  // 当前页可能已经不存在（分类被删），回落「全部」重新渲染
   if (state.activeTab !== TAB_ALL && !buildTabs(state).some((t) => t.id === state.activeTab)) {
     actions.setActiveTab(TAB_ALL);
     return;
