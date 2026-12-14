@@ -1,0 +1,178 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+
+const {
+  parseTencentSnapshot,
+  parseEastmoneyStock,
+  fetchSnapshots,
+  decodeGbk,
+  toNum,
+} = require('../src/main/quotes.js');
+
+const fixture = (name) => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
+
+test('解析腾讯快照基本字段', () => {
+  const m = parseTencentSnapshot(fixture('tencent-snapshot.txt'));
+  const q = m.get('sh600519');
+  assert.equal(q.id, 'sh600519');
+  assert.equal(q.code, '600519');
+  assert.equal(q.name, '贵州茅台', 'GBK 必须正确解码');
+  assert.equal(q.price, 1547.13);
+  assert.equal(q.prevClose, 1542.00);
+  assert.equal(q.change, 5.13);
+  assert.equal(q.changePct, 0.33);
+  assert.equal(q.quoteTime, '2026-12-14T11:17:18+08:00');
+  assert.equal(q.source, 'tencent');
+});
+
+test('科创板成交量单位是股，其他板块是手', () => {
+  const m = parseTencentSnapshot(fixture('tencent-snapshot.txt'));
+  assert.equal(m.get('sh600519').volume, 16463 * 100, '沪主板按手 ×100');
+  assert.equal(m.get('sz000001').volume, 1253019 * 100, '深主板按手 ×100');
+  assert.equal(m.get('bj920000').volume, 7084 * 100, '北交所按手 ×100');
+  assert.equal(m.get('sh688981').volume, 19696432, '科创板已是股，不再 ×100');
+});
+
+test('成交额统一为元', () => {
+  const m = parseTencentSnapshot(fixture('tencent-snapshot.txt'));
+  assert.equal(m.get('sh600519').amount, 254116 * 10000, '[37] 单位万元');
+});
+
+test('北交所字段少一位仍能解析', () => {
+  const m = parseTencentSnapshot(fixture('tencent-snapshot.txt'));
+  const q = m.get('bj920000');
+  assert.equal(q.name, '安徽凤凰');
+  assert.equal(q.price, 9.86);
+  assert.equal(q.changePct, 3.46);
+});
+
+test('停牌空字段解析为 null 而非 0', () => {
+  const fields = new Array(40).fill('');
+  fields[1] = '贵州茅台';
+  fields[2] = '600519';
+  fields[4] = '1542.00';
+  const q = parseTencentSnapshot(`v_sh600519="${fields.join('~')}";`).get('sh600519');
+  assert.equal(q.price, null);
+  assert.equal(q.changePct, null);
+  assert.notEqual(q.price, 0);
+  assert.equal(q.prevClose, 1542.00, '非空字段仍应正常解析');
+});
+
+test('整行非法时该股不出现在结果中', () => {
+  // 有效行必须是真实形态（88 字段），空响应体才是"非法行"
+  const fields = new Array(88).fill('');
+  fields[1] = '贵州茅台';
+  fields[2] = '600519';
+  fields[3] = '1546.91';
+  fields[4] = '1542.00';
+  fields[30] = '20261214111718';
+  const m = parseTencentSnapshot(`v_sh600519="${fields.join('~')}";v_sz000001="";`);
+  assert.equal(m.has('sz000001'), false, '空响应体不应出现');
+  assert.equal(m.has('sh600519'), true, '有效行应出现');
+});
+
+test('字段数明显不足的残缺行被丢弃', () => {
+  const m = parseTencentSnapshot('v_sh600519="1~贵州茅台~600519";');
+  assert.equal(m.has('sh600519'), false);
+});
+
+test('非 A 股代码被忽略', () => {
+  const m = parseTencentSnapshot('v_sh510300="1~沪深300ETF~510300~4.0~3.9~3.95";');
+  assert.equal(m.has('sh510300'), false);
+});
+
+test('空/垃圾输入返回空 Map 而不抛错', () => {
+  for (const bad of ['', '   ', 'garbage', null, undefined]) {
+    const m = parseTencentSnapshot(bad);
+    assert.equal(m.size, 0, `输入 ${JSON.stringify(bad)} 应得空 Map`);
+  }
+});
+
+test('东财单只备源解析（价格按 f59 小数位还原）', () => {
+  const q = parseEastmoneyStock(JSON.parse(fixture('eastmoney-stock.json')), 'sh600519');
+  assert.equal(q.name, '贵州茅台');
+  assert.equal(q.price, 1548.00, 'f43=154800 / 10^f59(2)');
+  assert.equal(q.prevClose, 1542.00);
+  assert.equal(q.open, 1535.00);
+  assert.equal(q.high, 1549.89);
+  assert.equal(q.low, 1533.01);
+  assert.equal(q.change, 6.00);
+  assert.equal(q.changePct, 0.39);
+  assert.equal(q.source, 'eastmoney');
+});
+
+test('东财停牌 - 缺失字段为 null', () => {
+  const q = parseEastmoneyStock({ data: { f57: '600519', f58: '贵州茅台', f59: 2, f43: '-' } }, 'sh600519');
+  assert.equal(q.price, null);
+});
+
+test('toNum：空串与非法值返回 null，绝不回落 0', () => {
+  assert.equal(toNum(''), null);
+  assert.equal(toNum('  '), null);
+  assert.equal(toNum(null), null);
+  assert.equal(toNum(undefined), null);
+  assert.equal(toNum('abc'), null);
+  assert.equal(toNum('-'), null);
+  assert.equal(toNum('0'), 0, '真实的 0 应保留为 0');
+  assert.equal(toNum('1.5'), 1.5);
+});
+
+test('decodeGbk 能解出中文', () => {
+  // "贵州茅台" 的 GBK 字节
+  const bytes = Buffer.from([0xb9, 0xf3, 0xd6, 0xdd, 0xc3, 0xa9, 0xcc, 0xa8]);
+  assert.equal(decodeGbk(bytes), '贵州茅台');
+});
+
+test('主源失败时切东财单只备源', async () => {
+  const calls = [];
+  const deps = {
+    fetchBuf: async (url) => {
+      calls.push(url);
+      if (url.includes('qt.gtimg.cn')) throw new Error('tencent down');
+      return Buffer.from(fixture('eastmoney-stock.json'), 'utf8');
+    },
+  };
+  const m = await fetchSnapshots(['sh600519'], deps);
+  assert.ok(calls.some((u) => u.includes('push2.eastmoney.com')));
+  assert.equal(m.get('sh600519').source, 'eastmoney');
+  assert.equal(m.get('sh600519').price, 1548.00);
+});
+
+test('主源成功时不请求备源', async () => {
+  const calls = [];
+  const deps = {
+    fetchBuf: async (url) => {
+      calls.push(url);
+      return Buffer.from(fixture('tencent-snapshot.txt'), 'utf8');
+    },
+  };
+  await fetchSnapshots(['sh600519', 'sz000001'], deps);
+  assert.equal(calls.filter((u) => u.includes('eastmoney')).length, 0);
+  assert.equal(calls.filter((u) => u.includes('qt.gtimg.cn')).length, 1);
+});
+
+test('超过 60 只按批请求主源', async () => {
+  const calls = [];
+  const ids = Array.from({ length: 125 }, (_, i) => `sh6005${String(i).padStart(2, '0')}`);
+  const deps = {
+    fetchBuf: async (url) => { calls.push(url); return Buffer.from('', 'utf8'); },
+  };
+  await fetchSnapshots(ids, deps);
+  const tencentCalls = calls.filter((u) => u.includes('qt.gtimg.cn'));
+  assert.equal(tencentCalls.length, 3, '125 只应分成 ceil(125/60)=3 批');
+  // 每批 URL 中的代码数不超过 60
+  for (const u of tencentCalls) {
+    const codes = u.split('q=')[1].split(',');
+    assert.ok(codes.length <= 60, `单批 ${codes.length} 只超过上限`);
+  }
+});
+
+test('空列表不发请求', async () => {
+  const calls = [];
+  await fetchSnapshots([], { fetchBuf: async (u) => { calls.push(u); return Buffer.alloc(0); } });
+  assert.equal(calls.length, 0);
+});
