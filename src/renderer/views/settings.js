@@ -25,6 +25,91 @@ const CAPSULE_SQUARE_SIZES = [6, 8, 10, 12, 14];
 
 const MAX_CAPSULE_CODES = 8;
 
+/** 'HH:MM' → 分钟数；非法返回 null */
+const toMinutes = (value) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value ?? '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/**
+ * 自动刷新时段配置：总开关 + 上午/下午两段。
+ * 关掉开关 = 不限时段，全天按间隔刷新（旧行为）。
+ */
+function renderPollWindowRow(settings, actions) {
+  const saved = settings.pollWindow ?? {};
+  const cur = {
+    enabled: saved.enabled !== false,
+    morningStart: saved.morningStart ?? '09:15',
+    morningEnd: saved.morningEnd ?? '11:30',
+    afternoonStart: saved.afternoonStart ?? '13:00',
+    afternoonEnd: saved.afternoonEnd ?? '15:30',
+  };
+
+  const row = el('div', 'setting-row');
+  row.appendChild(el('div', 'label', '自动刷新时段'));
+  const ctrl = el('div', 'control');
+  const hint = el('span', 'hint');
+
+  const inputs = [];
+  const setHint = (text, isError = false) => {
+    hint.textContent = text;
+    hint.classList.toggle('is-error', isError);
+  };
+
+  /** 校验后提交：时段倒置或为空一律打回，不写盘，避免主进程回落成默认值让用户困惑 */
+  const commit = (key, input) => {
+    const next = { ...cur, [key]: input.value };
+    const invalid = !input.value
+      || toMinutes(next.morningStart) >= toMinutes(next.morningEnd)
+      || toMinutes(next.afternoonStart) >= toMinutes(next.afternoonEnd);
+    if (invalid) {
+      input.value = cur[key];
+      setHint('结束时间需晚于开始时间', true);
+      return;
+    }
+    Object.assign(cur, next);
+    setHint(cur.enabled ? '其余时间不请求行情，手动刷新仍可用' : '已关闭限流：全天按上面的间隔刷新');
+    actions.updateSettings({ pollWindow: { ...cur } });
+  };
+
+  const toggle = el('label', 'ma-toggle');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = cur.enabled;
+  cb.onchange = () => {
+    cur.enabled = cb.checked;
+    for (const input of inputs) input.disabled = !cur.enabled;
+    setHint(cur.enabled ? '其余时间不请求行情，手动刷新仍可用' : '已关闭限流：全天按上面的间隔刷新');
+    actions.updateSettings({ pollWindow: { ...cur } });
+  };
+  toggle.appendChild(cb);
+  toggle.appendChild(el('span', '', '仅在设定时段内刷新'));
+  ctrl.appendChild(toggle);
+
+  const mkTime = (key, label) => {
+    if (label) ctrl.appendChild(el('span', 'hint', label));
+    const input = el('input');
+    input.type = 'time';
+    input.value = cur[key];
+    input.disabled = !cur.enabled;
+    input.title = 'HH:MM';
+    input.onchange = () => commit(key, input);
+    ctrl.appendChild(input);
+    inputs.push(input);
+  };
+
+  mkTime('morningStart', '上午');
+  mkTime('morningEnd', '至');
+  mkTime('afternoonStart', '下午');
+  mkTime('afternoonEnd', '至');
+
+  setHint(cur.enabled ? '其余时间不请求行情，手动刷新仍可用' : '已关闭限流：全天按上面的间隔刷新');
+  ctrl.appendChild(hint);
+
+  row.appendChild(ctrl);
+  return row;
+}
+
 export function renderSettings(root, state, actions) {
   root.replaceChildren();
 
@@ -75,9 +160,12 @@ export function renderSettings(root, state, actions) {
   }
   pollSelect.onchange = () => actions.updateSettings({ pollMs: Number(pollSelect.value) });
   pollCtrl.appendChild(pollSelect);
-  pollCtrl.appendChild(el('span', 'hint', '休市时自动放慢至 4 倍间隔'));
+  pollCtrl.appendChild(el('span', 'hint', '仅在下面配置的时段内生效'));
   pollRow.appendChild(pollCtrl);
   body.appendChild(pollRow);
+
+  /* 自动刷新时段 */
+  body.appendChild(renderPollWindowRow(settings, actions));
 
   /* 胶囊开关 */
   const capRow = el('div', 'setting-row');

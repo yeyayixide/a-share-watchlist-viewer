@@ -14,7 +14,7 @@ const { IPC, SCHEMA_VERSION, CAPSULE_MODES, CAPSULE_FONT_SIZES, CAPSULE_SQUARE_S
 const { normalizeCode } = require('../shared/codes.js');
 const { normalizeData, normalizeCapsuleBg } = require('./model.js');
 const { computeQuoteStatus } = require('./poller.js');
-const { isTradingTime, isPollingWindow } = require('../shared/constants.js');
+const { isTradingTime, isPollingWindow, normalizePollWindow } = require('../shared/constants.js');
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
 const fail = (error) => ({ ok: false, error: String(error) });
@@ -43,8 +43,8 @@ function buildState({ store, poller, now = () => new Date() }) {
     lastSuccessAt: pollerState.lastSuccessAt,
     consecutiveFailures: pollerState.consecutiveFailures,
     trading,
-    // 是否处于自动刷新时段（9:15–11:30 / 13:00–15:30）；false 时不做任何行情请求
-    polling: isPollingWindow(now()),
+    // 是否处于自动刷新时段（默认 9:15–11:30 / 13:00–15:30，可配置）；false 时不做任何行情请求
+    polling: isPollingWindow(now(), data.settings?.pollWindow),
     serverTime: now().toISOString(),
     dataPath: store.filePath,
     version: app.getVersion(),
@@ -243,6 +243,9 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, l
     await store.mutate((draft) => {
       if (Object.prototype.hasOwnProperty.call(patch, 'pollMs')) draft.settings.pollMs = patch.pollMs;
       if (Object.prototype.hasOwnProperty.call(patch, 'colorMode')) draft.settings.colorMode = patch.colorMode;
+      if (Object.prototype.hasOwnProperty.call(patch, 'pollWindow')) {
+        draft.settings.pollWindow = normalizePollWindow(patch.pollWindow);
+      }
       if (patch.capsule && typeof patch.capsule === 'object') {
         if (Object.prototype.hasOwnProperty.call(patch.capsule, 'enabled')) {
           draft.settings.capsule.enabled = patch.capsule.enabled !== false;
@@ -268,6 +271,10 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, l
     // 可见性变化驱动轮询节奏
     const settings = store.get().settings;
     poller.setPollMs?.(settings.pollMs);
+    // 时段改动立即重排：否则要等当前这一轮跑完才生效
+    if (Object.prototype.hasOwnProperty.call(patch, 'pollWindow')) {
+      poller.setWindow?.(settings.pollWindow);
+    }
 
     // 胶囊里的标的变了要立刻取数，否则新加的那只要等下一轮
     if (patch.capsule && Array.isArray(patch.capsule.codes)) {

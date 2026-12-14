@@ -101,6 +101,7 @@ function bootstrap() {
       logger,
     });
     poller.setPollMs(store.get().settings.pollMs);
+    poller.setWindow(store.get().settings.pollWindow);
 
     const charts = createChartCache({ fetchChart });
 

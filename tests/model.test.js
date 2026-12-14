@@ -95,6 +95,31 @@ test('分类存在时归属保留', () => {
   assert.equal(data.stocks[0].categoryId, 'c_1');
 });
 
+test('pollWindow：缺省补齐、非法回落、合法保留', () => {
+  const d0 = normalizeData({}).data.settings.pollWindow;
+  assert.deepEqual(d0, {
+    enabled: true,
+    morningStart: '09:15',
+    morningEnd: '11:30',
+    afternoonStart: '13:00',
+    afternoonEnd: '15:30',
+  });
+
+  const custom = normalizeData({
+    settings: { pollWindow: { enabled: false, morningStart: '09:00', morningEnd: '12:00' } },
+  }).data.settings.pollWindow;
+  assert.equal(custom.enabled, false);
+  assert.equal(custom.morningStart, '09:00');
+  assert.equal(custom.morningEnd, '12:00');
+  assert.equal(custom.afternoonStart, '13:00', '未提供的字段补默认');
+
+  const bad = normalizeData({
+    settings: { pollWindow: { morningStart: '13:00', morningEnd: '09:00' } },
+  }).data.settings.pollWindow;
+  assert.equal(bad.morningStart, '09:15', '倒置回落默认');
+  assert.equal(bad.morningEnd, '11:30');
+});
+
 test('pollMs 非法回落默认 1000，合法值保留', () => {
   assert.equal(normalizeData({ settings: { pollMs: 777 } }).data.settings.pollMs, 1000);
   assert.equal(normalizeData({ settings: { pollMs: 30000 } }).data.settings.pollMs, 30000);

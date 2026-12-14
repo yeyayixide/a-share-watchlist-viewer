@@ -84,7 +84,7 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
   function currentInterval() {
     const data = {
       pollMs: optsPollMs(),
-      inWindow: isPollingWindow(now()),
+      inWindow: isPollingWindow(now(), optsWindow()),
       mainVisible,
       capsuleVisible,
       failures: consecutiveFailures,
@@ -94,6 +94,10 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
 
   let pollMsProvider = () => DEFAULT_POLL_MS;
   const optsPollMs = () => pollMsProvider();
+
+  // 自动刷新时段（设置页可改）；未注入时用默认 9:15–11:30 / 13:00–15:30
+  let windowProvider = () => undefined;
+  const optsWindow = () => windowProvider();
 
   async function doRefresh({ force = false } = {}) {
     const ids = typeof getIds === 'function' ? getIds() : [];
@@ -135,12 +139,12 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
    * 醒来看是否已进入刷新时段：进了就正常排轮询，没进继续等。
    */
   function armWindowWake() {
-    const wait = msUntilPollingWindow(now());
+    const wait = msUntilPollingWindow(now(), optsWindow());
     const delay = wait > 0 ? Math.min(wait, 60 * 60 * 1000) : 60 * 60 * 1000;
     timer = setTimeout(() => {
       timer = null;
       if (!running) return;
-      if (isPollingWindow(now())) schedule();
+      if (isPollingWindow(now(), optsWindow())) schedule();
       else armWindowWake();
     }, delay);
     if (typeof timer.unref === 'function') timer.unref();
@@ -196,6 +200,16 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
     },
     setPollMs(ms) {
       if (Number.isFinite(ms) && ms > 0) pollMsProvider = () => ms;
+    },
+    /**
+     * 更新自动刷新时段。改动后立即重排，避免要等当前这一轮跑完才生效。
+     * @param {object} win settings.pollWindow
+     */
+    setWindow(win) {
+      windowProvider = () => win;
+      if (!running) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      schedule();
     },
     /**
      * 一次性取指定 id 的行情，不广播、不改缓存、不影响失败计数。

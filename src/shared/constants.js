@@ -80,8 +80,51 @@ function isTradingTime(date) {
   return false;
 }
 
+/** 自动刷新时段默认值（HH:MM）。设置页可改，落盘在 settings.pollWindow */
+const DEFAULT_POLL_WINDOW = Object.freeze({
+  enabled: true,
+  morningStart: '09:15',
+  morningEnd: '11:30',
+  afternoonStart: '13:00',
+  afternoonEnd: '15:30',
+});
+
+/** 'HH:MM' → 当日分钟数；非法返回 null */
+function hhmmToMinutes(value) {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59) return null;
+  return h * 60 + mi;
+}
+
 /**
- * 是否处于「自动刷新时段」：9:15–11:30、13:00–15:30。
+ * 规范化时段配置：非法字段逐项回落默认，「开始 >= 结束」整段回落默认。
+ * 主进程写入前与读取时都走这里，避免脏配置把轮询卡死或放开。
+ * @param {unknown} raw
+ * @returns {{ enabled: boolean, morningStart: string, morningEnd: string, afternoonStart: string, afternoonEnd: string }}
+ */
+function normalizePollWindow(raw) {
+  const d = DEFAULT_POLL_WINDOW;
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const pick = (key) => (hhmmToMinutes(src[key]) === null ? d[key] : String(src[key]).trim());
+  const mk = (sKey, eKey) => {
+    const s = pick(sKey);
+    const e = pick(eKey);
+    return hhmmToMinutes(s) < hhmmToMinutes(e) ? [s, e] : [d[sKey], d[eKey]];
+  };
+
+  const [morningStart, morningEnd] = mk('morningStart', 'morningEnd');
+  const [afternoonStart, afternoonEnd] = mk('afternoonStart', 'afternoonEnd');
+
+  return { enabled: src.enabled !== false, morningStart, morningEnd, afternoonStart, afternoonEnd };
+}
+
+/**
+ * 是否处于「自动刷新时段」：默认 9:15–11:30、13:00–15:30，可由设置页改写。
  *
  * 与 isTradingTime 的差别（刻意分开，不要合并）：
  *   - 含 9:25–9:30 的竞价结果到开盘的空档：这段时间要刷，才能第一时间看到开盘价；
@@ -91,39 +134,45 @@ function isTradingTime(date) {
  * isPollingWindow 表示「该不该发请求」，决定轮询开关。
  *
  * @param {Date} date 本地时间
+ * @param {object} [win] 时段配置，缺省用 DEFAULT_POLL_WINDOW；enabled=false 表示不限时段（全天刷新）
  * @returns {boolean}
  */
-function isPollingWindow(date) {
+function isPollingWindow(date, win = DEFAULT_POLL_WINDOW) {
+  const w = normalizePollWindow(win);
+  if (!w.enabled) return true; // 关闭限流：任何时间都刷
+
   const d = date instanceof Date ? date : new Date(date);
   const day = d.getDay();
   if (day === 0 || day === 6) return false;
 
   const minutes = d.getHours() * 60 + d.getMinutes();
-  const at = (h, m) => h * 60 + m;
-
-  if (minutes >= at(9, 15) && minutes <= at(11, 30)) return true;
-  if (minutes >= at(13, 0) && minutes <= at(15, 30)) return true;
-  return false;
+  const inRange = (s, e) => minutes >= hhmmToMinutes(s) && minutes <= hhmmToMinutes(e);
+  return inRange(w.morningStart, w.morningEnd) || inRange(w.afternoonStart, w.afternoonEnd);
 }
 
 /**
  * 距离下一个刷新时段起点还有多少毫秒；已在时段内返回 0。
  * 用于非交易时段的边界唤醒：停轮询后必须能在开盘那一刻自己醒过来。
  * @param {Date} date 本地时间
+ * @param {object} [win] 时段配置
  * @returns {number}
  */
-function msUntilPollingWindow(date) {
+function msUntilPollingWindow(date, win = DEFAULT_POLL_WINDOW) {
+  const w = normalizePollWindow(win);
   const d = date instanceof Date ? date : new Date(date);
-  if (isPollingWindow(d)) return 0;
+  if (isPollingWindow(d, w)) return 0;
 
   const base = d.getTime();
-  const starts = [[9, 15], [13, 0]];
+  const starts = [w.morningStart, w.afternoonStart].map(hhmmToMinutes);
   for (let i = 0; i <= 8; i++) {
     const day = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i);
     const wd = day.getDay();
     if (wd === 0 || wd === 6) continue;
-    for (const [h, m] of starts) {
-      const t = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m, 0, 0).getTime();
+    for (const startMin of starts) {
+      const t = new Date(
+        day.getFullYear(), day.getMonth(), day.getDate(),
+        Math.floor(startMin / 60), startMin % 60, 0, 0,
+      ).getTime();
       if (t > base) return t - base;
     }
   }
@@ -144,6 +193,9 @@ module.exports = {
   COLOR_MODES,
   SCHEMA_VERSION,
   isTradingTime,
+  DEFAULT_POLL_WINDOW,
+  hhmmToMinutes,
+  normalizePollWindow,
   isPollingWindow,
   msUntilPollingWindow,
 };

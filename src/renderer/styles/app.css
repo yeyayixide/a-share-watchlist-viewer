@@ -541,8 +541,9 @@ tr:hover .row-actions { opacity: 1; }
 .setting-row .label { width: 160px; flex: 0 0 auto; color: var(--text-dim); }
 .setting-row .control { flex: 1 1 auto; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .setting-row .hint { font-size: var(--fs-xs); color: var(--text-faint); }
+.setting-row .hint.is-error { color: var(--danger); }
 
-select, input[type="number"] {
+select, input[type="number"], input[type="time"] {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -552,6 +553,8 @@ select, input[type="number"] {
   outline: none;
 }
 select:focus { border-color: var(--accent); }
+input[type="time"]:focus { border-color: var(--accent); }
+input[type="time"]:disabled { opacity: 0.5; }
 
 .path-text {
   font-family: var(--font-num);

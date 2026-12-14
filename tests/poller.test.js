@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { createPoller, computeInterval, computeQuoteStatus } = require('../src/main/poller.js');
-const { isPollingWindow, msUntilPollingWindow } = require('../src/shared/constants.js');
+const { isPollingWindow, msUntilPollingWindow, normalizePollWindow } = require('../src/shared/constants.js');
 
 test('computeInterval：全部可见且在刷新时段按 pollMs', () => {
   assert.equal(
@@ -348,4 +348,104 @@ test('force 刷新绕过轮内缓存', async () => {
   assert.equal(called, 1, '非 force 命中缓存');
   await p.refreshNow({ force: true });
   assert.equal(called, 2, 'force 应真正发请求');
+});
+
+/* ------------------------------------------------------- 可配置时段（设置页） */
+
+test('normalizePollWindow：非法字段逐项回落默认，倒置整段回落', () => {
+  const d = normalizePollWindow(undefined);
+  assert.deepEqual(d, {
+    enabled: true,
+    morningStart: '09:15',
+    morningEnd: '11:30',
+    afternoonStart: '13:00',
+    afternoonEnd: '15:30',
+  });
+
+  assert.equal(normalizePollWindow({ morningStart: 'abc' }).morningStart, '09:15', '非法时间回落');
+  assert.equal(normalizePollWindow({ morningStart: '25:00' }).morningStart, '09:15', '越界回落');
+
+  const inverted = normalizePollWindow({ morningStart: '11:30', morningEnd: '09:15' });
+  assert.equal(inverted.morningStart, '09:15', '倒置整段回落');
+  assert.equal(inverted.morningEnd, '11:30');
+
+  const equal = normalizePollWindow({ afternoonStart: '13:00', afternoonEnd: '13:00' });
+  assert.equal(equal.afternoonEnd, '15:30', '相等也算非法');
+
+  assert.equal(normalizePollWindow({ enabled: false }).enabled, false, '仅显式 false 关闭');
+  assert.equal(normalizePollWindow({ enabled: 'no' }).enabled, true, '非 false 一律视为开启');
+});
+
+test('isPollingWindow：自定义时段生效', () => {
+  const win = { enabled: true, morningStart: '10:00', morningEnd: '10:30', afternoonStart: '14:00', afternoonEnd: '14:10' };
+  assert.equal(isPollingWindow(at(2026, 12, 14, 10, 0), win), true);
+  assert.equal(isPollingWindow(at(2026, 12, 14, 10, 30), win), true);
+  assert.equal(isPollingWindow(at(2026, 12, 14, 10, 31), win), false);
+  assert.equal(isPollingWindow(at(2026, 12, 14, 9, 30), win), false, '默认的 9:30 已被配置排除');
+  assert.equal(isPollingWindow(at(2026, 12, 14, 14, 10), win), true);
+  assert.equal(isPollingWindow(at(2026, 12, 14, 15, 0), win), false);
+});
+
+test('isPollingWindow：关闭限流后全天刷新（含夜间与周末）', () => {
+  const off = { enabled: false };
+  assert.equal(isPollingWindow(at(2026, 12, 14, 23, 0), off), true);
+  assert.equal(isPollingWindow(at(2026, 12, 19, 3, 0), off), true, '周六也刷');
+  // 但默认配置下仍然不刷
+  assert.equal(isPollingWindow(at(2026, 12, 14, 23, 0)), false);
+});
+
+test('msUntilPollingWindow：跟随自定义时段起点', () => {
+  const win = { enabled: true, morningStart: '10:00', morningEnd: '11:00', afternoonStart: '14:00', afternoonEnd: '15:00' };
+  // 08:00 → 10:00 = 120 分钟
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 8, 0), win), 120 * 60 * 1000);
+  // 12:00 → 14:00 = 120 分钟
+  assert.equal(msUntilPollingWindow(at(2026, 12, 14, 12, 0), win), 120 * 60 * 1000);
+});
+
+test('setWindow：关闭限流后立即恢复轮询', async () => {
+  let calls = 0;
+  const frozen = at(2026, 12, 14, 22, 0); // 收盘后
+  const p = createPoller({
+    fetchQuotes: async (ids) => {
+      calls++;
+      return new Map(ids.map((id) => [id, { id, price: 10 }]));
+    },
+    getIds: () => ['sh600519'],
+    onQuotes: () => {},
+    now: () => frozen,
+    nowMs: () => frozen.getTime(),
+  });
+  p.setPollMs(20);
+  p.setVisible(true, true);
+  p.setWindow({ enabled: false });
+  p.start();
+  await new Promise((r) => setTimeout(r, 300));
+  p.stop();
+  assert.ok(calls >= 4, `关闭限流后应持续轮询，实际 ${calls} 次`);
+});
+
+test('setWindow：切回限流时段后立刻停下', async () => {
+  let calls = 0;
+  const frozen = at(2026, 12, 14, 22, 0);
+  const p = createPoller({
+    fetchQuotes: async (ids) => {
+      calls++;
+      return new Map(ids.map((id) => [id, { id, price: 10 }]));
+    },
+    getIds: () => ['sh600519'],
+    onQuotes: () => {},
+    now: () => frozen,
+    nowMs: () => frozen.getTime(),
+  });
+  p.setPollMs(20);
+  p.setVisible(true, true);
+  p.setWindow({ enabled: false });
+  p.start();
+  await new Promise((r) => setTimeout(r, 150));
+  const before = calls;
+  p.setWindow({ enabled: true });
+  await new Promise((r) => setTimeout(r, 300));
+  p.stop();
+  assert.ok(before > 0, '前段应在轮询');
+  assert.equal(calls, before, `切回限流后不再新增，实际多了 ${calls - before} 次`);
 });

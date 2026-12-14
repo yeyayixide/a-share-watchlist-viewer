@@ -16,6 +16,8 @@ const {
   MAX_NOTE_LEN,
   COLOR_MODES,
   SCHEMA_VERSION,
+  DEFAULT_POLL_WINDOW,
+  normalizePollWindow,
 } = require('../shared/constants.js');
 
 const NAME_MAX = 64;
@@ -65,6 +67,7 @@ function defaultData() {
       pollMs: DEFAULT_POLL_MS,
       colorMode: 'red-up',
       capsule: { enabled: true, mode: 'detail', bg: 'transparent', fontSize: 11, squareSize: 8, codes: [] },
+      pollWindow: { ...DEFAULT_POLL_WINDOW },
     },
   };
 }
@@ -132,7 +135,12 @@ function normalizeSettings(raw, validStockIds) {
     ? capsuleRaw.codes.filter((id) => typeof id === 'string' && validStockIds.has(id)).slice(0, MAX_CAPSULE_CODES)
     : [];
 
-  return { pollMs, colorMode, capsule: { enabled, mode, bg, fontSize, squareSize, codes } };
+  return {
+    pollMs,
+    colorMode,
+    capsule: { enabled, mode, bg, fontSize, squareSize, codes },
+    pollWindow: normalizePollWindow(raw.pollWindow),
+  };
 }
 
 /**
