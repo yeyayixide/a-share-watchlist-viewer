@@ -203,6 +203,17 @@ table.quotes thead th:first-child,
 table.quotes thead th:nth-child(2) { text-align: left; }
 table.quotes thead th:last-child { text-align: left; }
 
+/* 可排序表头：箭头常驻占位，未排序时不可见，避免列宽跳动 */
+table.quotes thead th.th-sort { cursor: pointer; }
+table.quotes thead th.th-sort:hover { color: var(--text); }
+table.quotes thead th.th-sort.is-sorted { color: var(--accent); }
+table.quotes thead th .sort-arrow {
+  margin-left: 3px;
+  font-size: 9px;
+  opacity: 0;
+}
+table.quotes thead th.is-sorted .sort-arrow { opacity: 1; }
+
 table.quotes tbody tr {
   border-bottom: 1px solid var(--border);
   cursor: pointer;

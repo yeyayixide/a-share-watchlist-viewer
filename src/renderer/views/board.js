@@ -264,11 +264,93 @@ function closeCtxMenu() {
   document.querySelectorAll('.ctx-menu').forEach((n) => n.remove());
 }
 
+/* ---------------------------------------------------------------- 排序 */
+
+/** 表头列定义；key 为 null 的列不参与排序 */
+const SORT_COLUMNS = [
+  { key: 'code', label: '代码', type: 'text' },
+  { key: 'name', label: '名称', type: 'text' },
+  { key: 'price', label: '现价', type: 'num' },
+  { key: 'changePct', label: '涨跌幅', type: 'num' },
+  { key: 'change', label: '涨跌额', type: 'num' },
+  { key: 'amount', label: '成交额', type: 'num' },
+  { key: null, label: '备注 / 操作' },
+];
+
+/** 当前排序；key 为 null 时按自选里的原始顺序（sort 字段） */
+let sortState = { key: null, dir: 'desc' };
+
+/** 取排序用的值；无行情返回 null（永远排最后） */
+function sortValueOf(stock, state, key) {
+  if (key === 'code') return stock.code ?? '';
+  if (key === 'name') return stock.name ?? '';
+  const quote = state.quotes?.[stock.id] ?? null;
+  const status = state.status?.[stock.id] ?? 'missing';
+  if (!quote || status === 'missing') return null;
+  const v = quote[key];
+  return Number.isFinite(v) ? v : null;
+}
+
+/** 按当前排序状态排序，不改动持久化的 sort 字段 */
+function applySort(stocks, state) {
+  const { key, dir } = sortState;
+  if (!key) return stocks;
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...stocks].sort((a, b) => {
+    const va = sortValueOf(a, state, key);
+    const vb = sortValueOf(b, state, key);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    if (typeof va === 'string') return sign * va.localeCompare(vb, 'zh-Hans-CN');
+    return sign * (va - vb);
+  });
+}
+
+/**
+ * 点表头：换列时数值列先降序、文本列先升序；
+ * 同一列再点一次反转方向，第三次回到自选原始顺序（排序时拖拽是禁用的，得有路可退）。
+ */
+function sortByColumn(key, type, actions) {
+  const first = type === 'num' ? 'desc' : 'asc';
+
+  if (sortState.key !== key) {
+    sortState = { key, dir: first };
+  } else if (sortState.dir === first) {
+    sortState = { key, dir: first === 'desc' ? 'asc' : 'desc' };
+  } else {
+    sortState = { key: null, dir: 'desc' };
+  }
+
+  actions.redraw();
+}
+
+function renderHeader(actions) {
+  const hrow = el('tr');
+
+  for (const col of SORT_COLUMNS) {
+    if (!col.key) {
+      hrow.appendChild(el('th', '', col.label));
+      continue;
+    }
+
+    const active = sortState.key === col.key;
+    const th = el('th', `th-sort${active ? ' is-sorted' : ''}`, col.label);
+    // 箭头常驻占位（未排序时不可见），避免点排序时列宽跳动
+    th.appendChild(el('span', 'sort-arrow', active && sortState.dir === 'asc' ? '▲' : '▼'));
+    th.title = `按${col.label}排序（再点切换升降序，第三次恢复自选顺序）`;
+    th.onclick = () => sortByColumn(col.key, col.type, actions);
+    hrow.appendChild(th);
+  }
+
+  return hrow;
+}
+
 /* ---------------------------------------------------------------- 表格 */
 
 function renderTable(state, actions) {
   const scroll = el('div', 'board-scroll');
-  const stocks = stocksOfTab(state);
+  const stocks = applySort(stocksOfTab(state), state);
 
   if (stocks.length === 0) {
     const empty = el('div', 'empty');
@@ -289,11 +371,7 @@ function renderTable(state, actions) {
   table.appendChild(colgroup);
 
   const thead = el('thead');
-  const hrow = el('tr');
-  for (const h of ['代码', '名称', '现价', '涨跌幅', '涨跌额', '成交额', '备注 / 操作']) {
-    hrow.appendChild(el('th', '', h));
-  }
-  thead.appendChild(hrow);
+  thead.appendChild(renderHeader(actions));
   table.appendChild(thead);
 
   const tbody = el('tbody');
@@ -303,14 +381,15 @@ function renderTable(state, actions) {
   table.appendChild(tbody);
   scroll.appendChild(table);
 
-  enableDragSort(tbody, stocks, state, actions);
+  // 排序视图下拖拽会打乱顺序且无意义，直接禁用；清掉排序后恢复拖拽
+  if (!sortState.key) enableDragSort(tbody, stocks, state, actions);
   return scroll;
 }
 
 function renderRow(stock, state, actions) {
   const tr = el('tr');
   tr.dataset.stockId = stock.id;
-  tr.draggable = true;
+  tr.draggable = !sortState.key;
 
   const quote = state.quotes?.[stock.id] ?? null;
   const status = state.status?.[stock.id] ?? 'missing';

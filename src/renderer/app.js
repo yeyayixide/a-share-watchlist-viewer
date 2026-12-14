@@ -44,6 +44,8 @@ const actions = {
     state.activeStockId = stockId;
     render();
   },
+  /** 视图内部状态变化（如点表头排序）后重绘 */
+  redraw() { render(); },
   setActiveTab(tabId) {
     state.activeTab = tabId;
     // 换页时让主进程把轮询范围切到这一页，并立刻拉一次
