@@ -1,0 +1,166 @@
+'use strict';
+
+/**
+ * 轮询调度与退避。
+ *
+ * 间隔合并规则（规格 5.4）：可见性倍数与休市倍数取**最大**，再乘失败退避倍数，最后钳到 60 秒。
+ * 用 setTimeout 递归调度而非 setInterval：每次调度前重算间隔，参数变化即时生效。
+ * 轮内快照缓存：距上次成功不足当前间隔则复用，不重复请求。
+ */
+
+const { isTradingTime, BACKOFF_CAP_MS, DEFAULT_POLL_MS } = require('../shared/constants.js');
+
+/**
+ * 计算下一次轮询间隔。
+ * @param {{ pollMs: number, trading: boolean, mainVisible: boolean, capsuleVisible: boolean, failures: number }} p
+ * @returns {number|null} null 表示暂停
+ */
+function computeInterval({ pollMs, trading, mainVisible, capsuleVisible, failures }) {
+  if (!mainVisible && !capsuleVisible) return null;
+
+  const base = Number.isFinite(pollMs) && pollMs > 0 ? pollMs : DEFAULT_POLL_MS;
+
+  // 可见性与休市：取最大倍数，不累乘
+  let multiplier = 1;
+  if (!mainVisible && capsuleVisible) multiplier = Math.max(multiplier, 2);
+  if (!trading) multiplier = Math.max(multiplier, 4);
+
+  // 失败退避：2 次 ×2，3 次及以上 ×4
+  const f = Number.isFinite(failures) ? failures : 0;
+  if (f >= 3) multiplier *= 4;
+  else if (f === 2) multiplier *= 2;
+
+  return Math.min(base * multiplier, BACKOFF_CAP_MS);
+}
+
+/**
+ * 判定单只股票的行情状态（规格 5.6）。
+ * 拿不到数据时无从判断休市，只能标 missing / stale。
+ * @param {object|null} quote
+ * @param {boolean} hasEverSucceeded
+ * @param {boolean} trading
+ * @returns {'live'|'closed'|'stale'|'missing'}
+ */
+function computeQuoteStatus(quote, hasEverSucceeded, trading) {
+  if (quote == null) return hasEverSucceeded ? 'stale' : 'missing';
+  return trading ? 'live' : 'closed';
+}
+
+/**
+ * @param {{
+ *   fetchQuotes: (ids: string[]) => Promise<Map<string, object>>,
+ *   getIds: () => string[],
+ *   onQuotes: (quotes: Map<string, object>) => void,
+ *   now?: () => Date,
+ *   nowMs?: () => number,
+ *   logger?: object,
+ * }} opts
+ */
+function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), nowMs = () => Date.now(), logger } = {}) {
+  let quotes = new Map();
+  let lastSuccessAt = null;
+  let lastSuccessMs = 0;
+  let consecutiveFailures = 0;
+  let hasEverSucceeded = false;
+
+  let mainVisible = true;
+  let capsuleVisible = false;
+
+  let timer = null;
+  let running = false;
+  let inFlight = null;
+
+  const warn = (...args) => { try { logger?.warn?.(...args); } catch { /* 静默 */ } };
+
+  function currentInterval() {
+    const data = { pollMs: optsPollMs(), trading: isTradingTime(now()), mainVisible, capsuleVisible, failures: consecutiveFailures };
+    return computeInterval(data);
+  }
+
+  let pollMsProvider = () => DEFAULT_POLL_MS;
+  const optsPollMs = () => pollMsProvider();
+
+  async function doRefresh({ force = false } = {}) {
+    const ids = typeof getIds === 'function' ? getIds() : [];
+    if (!Array.isArray(ids) || ids.length === 0) return quotes;
+
+    // 轮内缓存：距上次成功不足当前间隔则复用。force 用于手动刷新与前台恢复
+    const interval = currentInterval();
+    const ttl = interval ?? DEFAULT_POLL_MS;
+    if (!force && hasEverSucceeded && nowMs() - lastSuccessMs < ttl) {
+      return quotes;
+    }
+
+    try {
+      const fresh = await fetchQuotes(ids);
+      if (!(fresh instanceof Map)) throw new Error('fetchQuotes 必须返回 Map');
+
+      // 合并：新数据覆盖，未取到的保留旧值（供上层标 stale）
+      for (const [id, q] of fresh) quotes.set(id, q);
+
+      consecutiveFailures = 0;
+      hasEverSucceeded = true;
+      lastSuccessMs = nowMs();
+      lastSuccessAt = now().toISOString();
+
+      // 只有真正拿到数据才广播，失败不广播空结果
+      if (fresh.size > 0) {
+        try { onQuotes(quotes); } catch (e) { warn(`onQuotes 回调抛错: ${e?.message}`); }
+      }
+      return quotes;
+    } catch (e) {
+      consecutiveFailures++;
+      warn(`行情刷新失败（连续 ${consecutiveFailures} 次）: ${e?.message}`);
+      return quotes; // 不广播
+    }
+  }
+
+  function schedule() {
+    if (!running) return;
+    const interval = currentInterval();
+    if (interval === null) {
+      timer = null; // 暂停：等 setVisible 唤醒
+      return;
+    }
+    timer = setTimeout(async () => {
+      timer = null;
+      await refreshNow();
+      schedule();
+    }, interval);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  async function refreshNow(opts) {
+    if (inFlight) return inFlight;
+    inFlight = doRefresh(opts).finally(() => { inFlight = null; });
+    return inFlight;
+  }
+
+  return {
+    start() {
+      running = true;
+      schedule();
+    },
+    stop() {
+      running = false;
+      if (timer) { clearTimeout(timer); timer = null; }
+    },
+    refreshNow,
+    setVisible(main, capsule) {
+      mainVisible = Boolean(main);
+      capsuleVisible = Boolean(capsule);
+      if (!running) return;
+      // 可见性变化立即重排：暂停中恢复需要唤醒
+      if (timer) { clearTimeout(timer); timer = null; }
+      schedule();
+    },
+    setPollMs(ms) {
+      if (Number.isFinite(ms) && ms > 0) pollMsProvider = () => ms;
+    },
+    getState() {
+      return { quotes, lastSuccessAt, consecutiveFailures, hasEverSucceeded };
+    },
+  };
+}
+
+module.exports = { createPoller, computeInterval, computeQuoteStatus };
