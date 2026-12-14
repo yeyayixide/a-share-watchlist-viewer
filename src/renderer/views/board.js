@@ -1,0 +1,801 @@
+/**
+ * 主看板：Tab 栏 + 行情表 + 添加栏。
+ *
+ * 状态渲染严格按规格 5.6 的四态：
+ *   live → 正常；closed → 「休」徽标；stale → 灰显 +「旧」徽标；missing → `--`
+ * 绝不显示 0 冒充缺失值。
+ */
+
+const TAB_ALL = 'all';
+const TAB_UNCATEGORIZED = '__uncategorized__';
+
+// 与 shared/constants.js 的 MAX_CAPSULE_CODES 保持一致（渲染层无法 require CJS）
+const MAX_CAPSULE_CODES = 8;
+
+let suggestSeq = 0;
+
+/* ---------------------------------------------------------------- 工具 */
+
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+
+const fmtPrice = (v) => (v === null || v === undefined ? '--' : v.toFixed(2));
+
+const fmtPct = (v) => {
+  if (v === null || v === undefined) return '--';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toFixed(2)}%`;
+};
+
+const fmtChange = (v) => {
+  if (v === null || v === undefined) return '--';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toFixed(2)}`;
+};
+
+/** 成交额：元 → 亿/万 */
+function fmtAmount(v) {
+  if (v === null || v === undefined) return '--';
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+  if (v >= 1e4) return `${(v / 1e4).toFixed(2)}万`;
+  return v.toFixed(0);
+}
+
+/** 涨跌方向 class */
+function trendClass(v) {
+  if (v === null || v === undefined) return 'flat';
+  if (v > 0) return 'up';
+  if (v < 0) return 'down';
+  return 'flat';
+}
+
+function fmtClock(iso) {
+  if (!iso) return '--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** 应用涨跌配色（由 app.js 在状态更新时调用） */
+export function applyColorMode() {
+  // 配色由 CSS 变量 data-color-mode 控制，此处仅确保属性存在
+  if (!document.documentElement.dataset.colorMode) {
+    document.documentElement.dataset.colorMode = 'red-up';
+  }
+}
+
+/** 当前 Tab 下的股票列表 */
+function stocksOfTab(state) {
+  const stocks = [...(state.data?.stocks ?? [])].sort((a, b) => a.sort - b.sort);
+  if (state.activeTab === TAB_ALL) return stocks;
+  if (state.activeTab === TAB_UNCATEGORIZED) return stocks.filter((s) => s.categoryId === null);
+  return stocks.filter((s) => s.categoryId === state.activeTab);
+}
+
+/** 构建 Tab 定义：全部 + 分类 + 未分类（仅在能与「全部」区分时才出现）+ 新建 */
+function buildTabs(state) {
+  const stocks = state.data?.stocks ?? [];
+  const categories = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
+
+  const tabs = [{ id: TAB_ALL, name: '全部', count: stocks.length }];
+  for (const c of categories) {
+    tabs.push({ id: c.id, name: c.name, count: stocks.filter((s) => s.categoryId === c.id).length });
+  }
+  // 一只分类都没有时，未分类页与「全部」内容完全一致，纯属噪音，不显示
+  const uncat = stocks.filter((s) => s.categoryId === null).length;
+  if (uncat > 0 && uncat < stocks.length) {
+    tabs.push({ id: TAB_UNCATEGORIZED, name: '未分类', count: uncat });
+  }
+
+  return tabs;
+}
+
+/* ---------------------------------------------------------------- 顶栏 */
+
+/** 顶栏状态文案（失败态 / 正常态），首帧与增量推送共用 */
+function paintTopbarMeta(meta, state) {
+  meta.classList.toggle('is-error', state.consecutiveFailures > 0);
+  meta.replaceChildren(el('span', 'dot'));
+
+  if (state.consecutiveFailures > 0) {
+    const when = state.lastSuccessAt ? fmtClock(state.lastSuccessAt) : '从未成功';
+    meta.appendChild(el('span', '', `行情不可用 · 上次成功 ${when}`));
+  } else {
+    const qTime = state.trading ? '交易中' : '休市';
+    meta.appendChild(el('span', '', `${qTime} · 拉取 ${fmtClock(state.lastSuccessAt)}`));
+  }
+}
+
+function renderTopbar(state, actions) {
+  const bar = el('div', 'topbar');
+  bar.appendChild(el('div', 'brand', 'A股看板'));
+
+  const meta = el('div', 'topbar-meta');
+  paintTopbarMeta(meta, state);
+  bar.appendChild(meta);
+  bar.appendChild(el('div', 'topbar-spacer'));
+
+  const refreshBtn = el('button', 'btn', '刷新');
+  refreshBtn.onclick = () => actions.refreshNow();
+  bar.appendChild(refreshBtn);
+
+  const settingsBtn = el('button', 'btn', '设置');
+  settingsBtn.onclick = () => actions.setView('settings');
+  bar.appendChild(settingsBtn);
+
+  return bar;
+}
+
+/* ---------------------------------------------------------------- Tab 栏 */
+
+function renderTabs(state, actions) {
+  const wrap = el('div', 'tabs');
+  const tabs = buildTabs(state);
+
+  for (const tab of tabs) {
+    const isCustom = tab.id !== TAB_ALL && tab.id !== TAB_UNCATEGORIZED;
+    const btn = el('button', 'tab' + (state.activeTab === tab.id ? ' is-active' : ''));
+    btn.dataset.tabId = tab.id;
+    btn.appendChild(el('span', '', tab.name));
+    btn.appendChild(el('span', 'count', String(tab.count)));
+
+    btn.onclick = () => actions.setActiveTab(tab.id);
+
+    if (isCustom) {
+      // 双击就地重命名
+      btn.ondblclick = (ev) => {
+        ev.stopPropagation();
+        startRename(btn, tab, actions);
+      };
+      // 右键菜单
+      btn.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        showTabMenu(ev, tab, state, actions);
+      };
+    }
+
+    wrap.appendChild(btn);
+  }
+
+  const addBtn = el('button', 'tab-add', '+');
+  addBtn.title = '新建分类';
+  addBtn.onclick = async () => {
+    const name = await promptInline('新分类名称');
+    if (!name) return;
+    const res = await actions.createCategory(name);
+    if (res?.ok) actions.setActiveTab(res.category.id);
+  };
+  wrap.appendChild(addBtn);
+
+  return wrap;
+}
+
+function startRename(btn, tab, actions) {
+  if (btn.classList.contains('is-editing')) return;
+  btn.classList.add('is-editing');
+  const original = tab.name;
+
+  const input = el('input');
+  input.value = original;
+  btn.replaceChildren(input);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    const value = input.value.trim();
+    if (commit && value && value !== original) {
+      await actions.renameCategory(tab.id, value);
+    } else {
+      // 恢复原样：交给下一次渲染
+      btn.classList.remove('is-editing');
+      btn.replaceChildren(el('span', '', original), el('span', 'count', String(tab.count)));
+    }
+  };
+
+  input.onkeydown = (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  };
+  input.onblur = () => finish(false);
+}
+
+function showTabMenu(ev, tab, state, actions) {
+  closeCtxMenu();
+  const menu = el('div', 'ctx-menu');
+  menu.style.left = `${ev.clientX}px`;
+  menu.style.top = `${ev.clientY}px`;
+
+  const mk = (label, onClick, danger = false) => {
+    const b = el('button', danger ? 'is-danger' : '', label);
+    b.onclick = () => { closeCtxMenu(); onClick(); };
+    menu.appendChild(b);
+  };
+
+  const ordered = (state.data?.categories ?? []).slice().sort((a, b) => a.sort - b.sort);
+  const idx = ordered.findIndex((c) => c.id === tab.id);
+
+  mk('重命名', () => {
+    const btn = document.querySelector(`.tab[data-tab-id="${tab.id}"]`);
+    if (btn) startRename(btn, tab, actions);
+  });
+
+  if (idx > 0) {
+    mk('左移', () => {
+      const ids = ordered.map((c) => c.id);
+      [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+      actions.reorderCategories(ids);
+    });
+  }
+  if (idx >= 0 && idx < ordered.length - 1) {
+    mk('右移', () => {
+      const ids = ordered.map((c) => c.id);
+      [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
+      actions.reorderCategories(ids);
+    });
+  }
+
+  menu.appendChild(el('div', 'sep'));
+
+  mk('删除分类', async () => {
+    const ok = await confirmDialog(`删除分类「${tab.name}」？\n\n其下股票将转入「未分类」，不会被删除。`);
+    if (ok) {
+      await actions.deleteCategory(tab.id);
+      if (state.activeTab === tab.id) actions.setActiveTab(TAB_ALL);
+    }
+  }, true);
+
+  document.body.appendChild(menu);
+
+  const closer = (e) => {
+    if (!menu.contains(e.target)) { closeCtxMenu(); document.removeEventListener('mousedown', closer); }
+  };
+  setTimeout(() => document.addEventListener('mousedown', closer), 0);
+}
+
+function closeCtxMenu() {
+  document.querySelectorAll('.ctx-menu').forEach((n) => n.remove());
+}
+
+/* ---------------------------------------------------------------- 表格 */
+
+function renderTable(state, actions) {
+  const scroll = el('div', 'board-scroll');
+  const stocks = stocksOfTab(state);
+
+  if (stocks.length === 0) {
+    const empty = el('div', 'empty');
+    empty.textContent = state.data.stocks.length === 0
+      ? '还没有自选股，在下方输入代码或名称添加'
+      : '该分类下暂无股票';
+    scroll.appendChild(empty);
+    return scroll;
+  }
+
+  const table = el('table', 'quotes');
+
+  // 列宽由 CSS 的 col 规则控制，避免名称列挤压行情列
+  const colgroup = el('colgroup');
+  for (const cls of ['col-code', 'col-name', 'col-price', 'col-pct', 'col-chg', 'col-amount', 'col-note']) {
+    colgroup.appendChild(el('col', cls));
+  }
+  table.appendChild(colgroup);
+
+  const thead = el('thead');
+  const hrow = el('tr');
+  for (const h of ['代码', '名称', '现价', '涨跌幅', '涨跌额', '成交额', '备注 / 操作']) {
+    hrow.appendChild(el('th', '', h));
+  }
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+
+  const tbody = el('tbody');
+  for (const stock of stocks) {
+    tbody.appendChild(renderRow(stock, state, actions));
+  }
+  table.appendChild(tbody);
+  scroll.appendChild(table);
+
+  enableDragSort(tbody, stocks, state, actions);
+  return scroll;
+}
+
+function renderRow(stock, state, actions) {
+  const tr = el('tr');
+  tr.dataset.stockId = stock.id;
+  tr.draggable = true;
+
+  const quote = state.quotes?.[stock.id] ?? null;
+  const status = state.status?.[stock.id] ?? 'missing';
+
+  tr.appendChild(el('td', 'code', stock.code));
+
+  const nameTd = el('td', 'name');
+  nameTd.textContent = stock.name;
+  tr.appendChild(nameTd);
+
+  const priceTd = el('td', 'price num');
+  const pctTd = el('td', 'pct num');
+  const chgTd = el('td', 'chg num');
+  const amtTd = el('td', 'amount num');
+
+  paintQuoteCells(priceTd, pctTd, chgTd, amtTd, quote, status, state);
+  tr.appendChild(priceTd);
+  tr.appendChild(pctTd);
+  tr.appendChild(chgTd);
+  tr.appendChild(amtTd);
+
+  tr.appendChild(renderNoteCell(stock, state, actions));
+
+  tr.onclick = (ev) => {
+    if (ev.target.closest('.row-actions')) return;
+    actions.setView('detail', stock.id);
+  };
+
+  // 右键：设置该股是否显示在悬浮窗（最多 8 只）
+  tr.oncontextmenu = (ev) => {
+    ev.preventDefault();
+    showStockMenu(ev, stock, state, actions);
+  };
+
+  return tr;
+}
+
+/**
+ * 自选行右键菜单：切换「显示在悬浮窗」。
+ * 未配置过任何标的时，悬浮窗默认只显示第一只；这里把当前显示集合当作起点，
+ * 避免出现「莫名其妙多出/少了第一只」的割裂感。
+ */
+function showStockMenu(ev, stock, state, actions) {
+  closeCtxMenu();
+  const menu = el('div', 'ctx-menu');
+  menu.style.left = `${ev.clientX}px`;
+  menu.style.top = `${ev.clientY}px`;
+
+  const ordered = [...(state.data?.stocks ?? [])].sort((a, b) => a.sort - b.sort);
+  const codes = state.data?.settings?.capsule?.codes ?? [];
+  const effective = codes.length === 0 ? ordered.slice(0, 1).map((s) => s.id) : codes;
+
+  const shown = effective.includes(stock.id);
+  const isLast = shown && effective.length === 1;
+  const isFull = !shown && effective.length >= MAX_CAPSULE_CODES;
+
+  const item = el('button', '', shown ? '✓ 显示在悬浮窗' : '显示在悬浮窗');
+  if (isLast) {
+    item.disabled = true;
+    item.title = '至少保留一只';
+  } else if (isFull) {
+    item.disabled = true;
+    item.title = `悬浮窗最多 ${MAX_CAPSULE_CODES} 只`;
+  } else {
+    item.onclick = async () => {
+      closeCtxMenu();
+      const next = shown
+        ? effective.filter((id) => id !== stock.id)
+        : [...effective, stock.id];
+      await actions.updateSettings({ capsule: { codes: next.slice(0, MAX_CAPSULE_CODES) } });
+    };
+  }
+  menu.appendChild(item);
+
+  document.body.appendChild(menu);
+
+  const closer = (e) => {
+    if (!menu.contains(e.target)) { closeCtxMenu(); document.removeEventListener('mousedown', closer); }
+  };
+  setTimeout(() => document.addEventListener('mousedown', closer), 0);
+}
+
+/** 按四态填充行情单元格 */
+function paintQuoteCells(priceTd, pctTd, chgTd, amtTd, quote, status, state) {
+  const missing = status === 'missing' || quote === null;
+
+  priceTd.classList.toggle('is-stale', status === 'stale');
+  priceTd.replaceChildren();
+
+  if (missing) {
+    priceTd.textContent = '--';
+    pctTd.textContent = '--';
+    pctTd.className = 'pct num flat';
+    chgTd.textContent = '--';
+    chgTd.className = 'chg num flat';
+    amtTd.textContent = '--';
+  } else {
+    priceTd.textContent = fmtPrice(quote.price);
+
+    const dir = trendClass(quote.changePct);
+    pctTd.textContent = fmtPct(quote.changePct);
+    pctTd.className = `pct num ${dir}`;
+
+    chgTd.textContent = fmtChange(quote.change);
+    // 必须保留 chg 语义类：updateBoardQuotes 靠 td.chg 定位，丢类会让增量刷新静默失效
+    chgTd.className = `chg num ${dir}`;
+
+    amtTd.textContent = fmtAmount(quote.amount);
+  }
+
+  // 状态徽标：stale 与 closed 互斥（规格 5.6）
+  if (status === 'stale') {
+    const b = el('span', 'badge is-stale', '旧');
+    b.title = state.lastSuccessAt ? `上次成功 ${new Date(state.lastSuccessAt).toLocaleString()}` : '无成功记录';
+    priceTd.appendChild(b);
+  } else if (status === 'closed') {
+    const b = el('span', 'badge is-closed', '休');
+    b.title = '当前非交易时段';
+    priceTd.appendChild(b);
+  }
+}
+
+function renderNoteCell(stock, state, actions) {
+  const td = el('td');
+  td.className = 'note-cell';
+
+  if (stock.note) {
+    const flag = el('span', 'note-flag', stock.note.replace(/\n/g, ' '));
+    flag.title = stock.note;
+    td.appendChild(flag);
+  }
+
+  const ops = el('div', 'row-actions');
+
+  const noteBtn = el('button', 'icon-btn', '备注');
+  noteBtn.onclick = async (ev) => {
+    ev.stopPropagation();
+    const value = await promptInline('备注', stock.note);
+    if (value === null) return;
+    await actions.updateStock(stock.id, { note: value });
+  };
+
+  const moveBtn = el('button', 'icon-btn', '改分类');
+  moveBtn.onclick = async (ev) => {
+    ev.stopPropagation();
+    const target = await pickTargetCategory(state, moveBtn, stock.categoryId ?? null);
+    if (target === undefined) return;
+    if (target === (stock.categoryId ?? null)) return; // 没改就别说「保存成功」
+    await actions.updateStock(stock.id, { categoryId: target });
+  };
+
+  const delBtn = el('button', 'icon-btn is-danger', '删除');
+  delBtn.onclick = async (ev) => {
+    ev.stopPropagation();
+    if (!(await confirmDialog(`从自选中移除「${stock.name}」？`))) return;
+    await actions.removeStock(stock.id);
+  };
+
+  ops.appendChild(noteBtn);
+  ops.appendChild(moveBtn);
+  ops.appendChild(delBtn);
+  td.appendChild(ops);
+
+  return td;
+}
+
+/* ---------------------------------------------------------------- 拖拽排序 */
+
+function enableDragSort(tbody, stocks, state, actions) {
+  let dragId = null;
+
+  tbody.addEventListener('dragstart', (ev) => {
+    const tr = ev.target.closest('tr');
+    if (!tr) return;
+    dragId = tr.dataset.stockId;
+    tr.classList.add('is-dragging');
+    ev.dataTransfer.effectAllowed = 'move';
+    try { ev.dataTransfer.setData('text/plain', dragId); } catch { /* 忽略 */ }
+  });
+
+  tbody.addEventListener('dragend', () => {
+    dragId = null;
+    tbody.querySelectorAll('tr').forEach((tr) => {
+      tr.classList.remove('is-dragging', 'is-drop-target');
+    });
+  });
+
+  tbody.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    const tr = ev.target.closest('tr');
+    tbody.querySelectorAll('tr').forEach((n) => n.classList.remove('is-drop-target'));
+    if (tr && tr.dataset.stockId !== dragId) tr.classList.add('is-drop-target');
+  });
+
+  tbody.addEventListener('drop', async (ev) => {
+    ev.preventDefault();
+    const targetTr = ev.target.closest('tr');
+    if (!targetTr || !dragId) return;
+    const targetId = targetTr.dataset.stockId;
+    if (targetId === dragId) return;
+
+    const ids = stocks.map((s) => s.id);
+    const from = ids.indexOf(dragId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, dragId);
+    await actions.reorderStocks(ids);
+  });
+}
+
+/* ---------------------------------------------------------------- 添加栏 */
+
+function renderAddbar(state, actions) {
+  const bar = el('div', 'addbar');
+
+  const input = el('input');
+  input.type = 'text';
+  input.placeholder = '输入代码或名称添加，如 600519 / 贵州茅台';
+  input.autocomplete = 'off';
+  input.id = 'add-input';
+
+  const suggest = el('div', 'suggest');
+
+  bar.appendChild(input);
+  bar.appendChild(suggest);
+
+  let timer = null;
+  let candidates = [];
+  let activeIdx = -1;
+
+  const closeSuggest = () => {
+    suggest.classList.remove('is-open');
+    suggest.replaceChildren();
+    candidates = [];
+    activeIdx = -1;
+  };
+
+  const paintSuggest = () => {
+    suggest.replaceChildren();
+    if (candidates.length === 0) { closeSuggest(); return; }
+    suggest.classList.add('is-open');
+
+    const addedIds = new Set(state.data.stocks.map((s) => s.id));
+    candidates.forEach((c, i) => {
+      const item = el('div', 'suggest-item' + (i === activeIdx ? ' is-active' : ''));
+      const isAdded = addedIds.has(c.id);
+      if (isAdded) item.classList.add('is-added');
+
+      item.appendChild(el('span', 's-code', c.code));
+      item.appendChild(el('span', 's-name', c.name));
+      if (isAdded) item.appendChild(el('span', 's-hint', '已在自选'));
+      else if (!c.inPool) item.appendChild(el('span', 's-hint', '待校验'));
+
+      item.onclick = async () => {
+        if (isAdded) return;
+        const catId = await pickTargetCategory(state, item);
+        if (catId === undefined) return;
+        input.value = '';
+        closeSuggest();
+        await actions.addStock(c.id, catId);
+      };
+
+      suggest.appendChild(item);
+    });
+  };
+
+  const runSearch = async (q) => {
+    try {
+      candidates = await actions.searchSymbols(q);
+      activeIdx = candidates.length > 0 ? 0 : -1;
+      paintSuggest();
+    } catch {
+      closeSuggest();
+    }
+  };
+
+  input.oninput = () => {
+    const q = input.value.trim();
+    if (timer) clearTimeout(timer);
+    if (q === '') { closeSuggest(); return; }
+    timer = setTimeout(() => runSearch(q), 200);
+  };
+
+  input.onkeydown = async (ev) => {
+    if (!suggest.classList.contains('is-open')) {
+      if (ev.key === 'Enter') {
+        const q = input.value.trim();
+        if (q) {
+          const catId = await pickTargetCategory(state, input);
+          if (catId === undefined) return;
+          input.value = '';
+          await actions.addStock(q, catId);
+        }
+      }
+      return;
+    }
+
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      activeIdx = Math.min(activeIdx + 1, candidates.length - 1);
+      paintSuggest();
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      activeIdx = Math.max(activeIdx - 1, 0);
+      paintSuggest();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const c = candidates[activeIdx];
+      if (!c) return;
+      const addedIds = new Set(state.data.stocks.map((s) => s.id));
+      if (addedIds.has(c.id)) return;
+      const catId = await pickTargetCategory(state, input);
+      if (catId === undefined) return;
+      input.value = '';
+      closeSuggest();
+      await actions.addStock(c.id, catId);
+    } else if (ev.key === 'Escape') {
+      closeSuggest();
+    }
+  };
+
+  input.onblur = () => {
+    // 延迟关闭，让点击候选项先触发
+    setTimeout(() => {
+      if (!suggest.contains(document.activeElement)) closeSuggest();
+    }, 150);
+  };
+
+  return bar;
+}
+
+/* ---------------------------------------------------------------- 交互小工具 */
+
+/** 行内输入框；返回 null 表示取消 */
+function promptInline(title, initial = '') {
+  return new Promise((resolve) => {
+    const wrap = el('div', 'ctx-menu');
+    wrap.style.left = '50%';
+    wrap.style.top = '30%';
+    wrap.style.transform = 'translateX(-50%)';
+    wrap.style.minWidth = '280px';
+
+    const label = el('div', '', title);
+    label.style.padding = '4px 8px 8px';
+    label.style.fontSize = '12px';
+    label.style.color = 'var(--text-dim)';
+    wrap.appendChild(label);
+
+    const input = el('input');
+    input.value = initial;
+    input.style.width = '100%';
+    input.style.background = 'var(--surface)';
+    input.style.border = '1px solid var(--accent)';
+    input.style.borderRadius = '4px';
+    input.style.color = 'var(--text)';
+    input.style.font = 'inherit';
+    input.style.padding = '6px 8px';
+    input.style.outline = 'none';
+    wrap.appendChild(input);
+
+    document.body.appendChild(wrap);
+    input.focus();
+    input.select();
+
+    let settled = false;
+    const finish = (v) => {
+      if (settled) return;
+      settled = true;
+      wrap.remove();
+      document.removeEventListener('mousedown', outside, true);
+      resolve(v);
+    };
+    const outside = (e) => { if (!wrap.contains(e.target)) finish(null); };
+
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(input.value.trim()); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+    };
+
+    setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
+  });
+}
+
+function confirmDialog(message) {
+  return Promise.resolve(window.confirm(message));
+}
+
+/** 选择目标分类：弹出菜单。返回分类 id / null（不分类）/ undefined（取消） */
+function pickTargetCategory(state, anchor, currentId = null) {
+  const cats = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
+  // 一个分类都没有时不必打断用户，直接归入「不分类」
+  if (cats.length === 0) return Promise.resolve(null);
+
+  return new Promise((resolve) => {
+    closeCtxMenu();
+    const menu = el('div', 'ctx-menu');
+    const rect = anchor?.getBoundingClientRect?.();
+    const x = Math.max(8, rect ? rect.left : window.innerWidth / 2 - 80);
+    const y = rect ? rect.bottom + 4 : Math.round(window.innerHeight / 3);
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      menu.remove();
+      document.removeEventListener('mousedown', closer, true);
+      document.removeEventListener('keydown', onKey, true);
+      resolve(value);
+    };
+    const closer = (e) => { if (!menu.contains(e.target)) finish(undefined); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); finish(undefined); } };
+
+    const mk = (label, value) => {
+      const isCurrent = value === currentId;
+      const b = el('button', '', `${isCurrent ? '✓ ' : ''}${label}`);
+      b.onclick = () => finish(value);
+      menu.appendChild(b);
+    };
+
+    mk('不分类（只在「全部」显示）', null);
+    for (const c of cats) mk(c.name, c.id);
+
+    document.body.appendChild(menu);
+
+    // 贴近窗口底部时向上翻转，避免菜单超出可视区
+    const h = menu.offsetHeight;
+    if (y + h > window.innerHeight - 8) {
+      menu.style.top = `${Math.max(8, y - h - (rect?.height ?? 0) - 8)}px`;
+    }
+
+    setTimeout(() => {
+      document.addEventListener('mousedown', closer, true);
+      document.addEventListener('keydown', onKey, true);
+    }, 0);
+  });
+}
+
+/* ---------------------------------------------------------------- 导出 */
+
+export function renderBoard(root, state, actions) {
+  // 当前页可能已经不存在（分类被删 / 未分类页不再需要展示），回落「全部」重新渲染
+  if (state.activeTab !== TAB_ALL && !buildTabs(state).some((t) => t.id === state.activeTab)) {
+    actions.setActiveTab(TAB_ALL);
+    return;
+  }
+
+  root.replaceChildren();
+
+  root.appendChild(renderTopbar(state, actions));
+  root.appendChild(renderTabs(state, actions));
+  root.appendChild(renderTable(state, actions));
+  root.appendChild(renderAddbar(state, actions));
+}
+
+/**
+ * 增量更新：只改已有行的行情单元格，不重建表格。
+ * 这样拖拽与输入框焦点不会被打断。
+ * 结构变化（如从空态变为有数据、Tab 切换）时由调用方走 renderBoard 整表重建。
+ */
+export function updateBoardQuotes(root, state) {
+  const tbody = root.querySelector('table.quotes tbody');
+  if (!tbody) return;
+
+  // 顶栏的「拉取时间 / 行情不可用」也要跟着走，否则会一直停在首帧
+  const meta = root.querySelector('.topbar-meta');
+  if (meta) paintTopbarMeta(meta, state);
+
+  for (const tr of tbody.querySelectorAll('tr[data-stock-id]')) {
+    const id = tr.dataset.stockId;
+    const stock = state.data.stocks.find((s) => s.id === id);
+    if (!stock) continue;
+
+    const quote = state.quotes?.[id] ?? null;
+    const status = state.status?.[id] ?? 'missing';
+
+    const priceTd = tr.querySelector('td.price');
+    const pctTd = tr.querySelector('td.pct');
+    const chgTd = tr.querySelector('td.chg');
+    const amtTd = tr.querySelector('td.amount');
+
+    if (priceTd && pctTd && chgTd && amtTd) {
+      paintQuoteCells(priceTd, pctTd, chgTd, amtTd, quote, status, state);
+    }
+  }
+}

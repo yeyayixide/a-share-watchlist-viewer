@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { normalizeData, defaultData, normalizeNote, SCHEMA_VERSION } = require('../src/main/model.js');
+const { MAX_CAPSULE_CODES } = require('../src/shared/constants.js');
 
 const stock = (over = {}) => ({
   id: 'sh600519',
@@ -29,9 +30,9 @@ test('defaultData 结构完整', () => {
   assert.equal(d.schemaVersion, 1);
   assert.deepEqual(d.stocks, []);
   assert.deepEqual(d.categories, []);
-  assert.equal(d.settings.pollMs, 15000);
+  assert.equal(d.settings.pollMs, 1000);
   assert.equal(d.settings.colorMode, 'red-up');
-  assert.deepEqual(d.settings.capsule, { enabled: true, codes: [] });
+  assert.deepEqual(d.settings.capsule, { enabled: true, mode: 'detail', bg: 'transparent', fontSize: 11, squareSize: 8, codes: [] });
 });
 
 test('单条非法只丢该条，其余保留', () => {
@@ -94,8 +95,8 @@ test('分类存在时归属保留', () => {
   assert.equal(data.stocks[0].categoryId, 'c_1');
 });
 
-test('pollMs 非法回落默认 15000，合法值保留', () => {
-  assert.equal(normalizeData({ settings: { pollMs: 777 } }).data.settings.pollMs, 15000);
+test('pollMs 非法回落默认 1000，合法值保留', () => {
+  assert.equal(normalizeData({ settings: { pollMs: 777 } }).data.settings.pollMs, 1000);
   assert.equal(normalizeData({ settings: { pollMs: 30000 } }).data.settings.pollMs, 30000);
 });
 
@@ -104,7 +105,21 @@ test('colorMode 白名单', () => {
   assert.equal(normalizeData({ settings: { colorMode: 'nonsense' } }).data.settings.colorMode, 'red-up');
 });
 
-test('capsule.codes 过滤掉不在自选中的 id，且最多 8 个', () => {
+test('capsule.mode 白名单，缺省为 detail', () => {
+  assert.equal(normalizeData({ settings: { capsule: { mode: 'blocks' } } }).data.settings.capsule.mode, 'blocks');
+  assert.equal(normalizeData({ settings: { capsule: { mode: 'nonsense' } } }).data.settings.capsule.mode, 'detail');
+  assert.equal(normalizeData({}).data.settings.capsule.mode, 'detail');
+});
+
+test('capsule.bg 只接受 transparent 或 #rrggbb，缺省透明', () => {
+  assert.equal(normalizeData({ settings: { capsule: { bg: '#1a2b3c' } } }).data.settings.capsule.bg, '#1a2b3c');
+  assert.equal(normalizeData({ settings: { capsule: { bg: 'transparent' } } }).data.settings.capsule.bg, 'transparent');
+  assert.equal(normalizeData({ settings: { capsule: { bg: 'red' } } }).data.settings.capsule.bg, 'transparent');
+  assert.equal(normalizeData({ settings: { capsule: { bg: '#12' } } }).data.settings.capsule.bg, 'transparent');
+  assert.equal(normalizeData({}).data.settings.capsule.bg, 'transparent');
+});
+
+test('capsule.codes 过滤掉不在自选中的 id，且不超过上限', () => {
   const many = Array.from({ length: 12 }, (_, i) => stock({
     id: `sh60051${String(i).padStart(1, '0')}`,
     code: `60051${i}`,
@@ -115,7 +130,7 @@ test('capsule.codes 过滤掉不在自选中的 id，且最多 8 个', () => {
     settings: { capsule: { enabled: true, codes: ['sh600519', 'sz000001', ...many.map((s) => s.id)] } },
   });
   assert.equal(data.settings.capsule.codes.includes('sz000001'), false, '不在自选的应被过滤');
-  assert.ok(data.settings.capsule.codes.length <= 8);
+  assert.ok(data.settings.capsule.codes.length <= MAX_CAPSULE_CODES);
   assert.equal(data.settings.capsule.codes[0], 'sh600519');
 });
 

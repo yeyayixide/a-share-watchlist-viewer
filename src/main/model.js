@@ -10,6 +10,9 @@ const {
   POLL_OPTIONS,
   DEFAULT_POLL_MS,
   MAX_CAPSULE_CODES,
+  CAPSULE_MODES,
+  CAPSULE_FONT_SIZES,
+  CAPSULE_SQUARE_SIZES,
   MAX_NOTE_LEN,
   COLOR_MODES,
   SCHEMA_VERSION,
@@ -61,7 +64,7 @@ function defaultData() {
     settings: {
       pollMs: DEFAULT_POLL_MS,
       colorMode: 'red-up',
-      capsule: { enabled: true, codes: [] },
+      capsule: { enabled: true, mode: 'detail', bg: 'transparent', fontSize: 11, squareSize: 8, codes: [] },
     },
   };
 }
@@ -100,6 +103,17 @@ function normalizeStock(raw, index) {
   };
 }
 
+/**
+ * 胶囊背景：transparent 或 #rrggbb，其余回退 transparent（默认透明）。
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function normalizeCapsuleBg(raw) {
+  if (typeof raw !== 'string') return 'transparent';
+  const v = raw.trim().toLowerCase();
+  return v === 'transparent' || /^#[0-9a-f]{6}$/.test(v) ? v : 'transparent';
+}
+
 /** 规范化 settings */
 function normalizeSettings(raw, validStockIds) {
   const base = defaultData().settings;
@@ -110,11 +124,15 @@ function normalizeSettings(raw, validStockIds) {
 
   const capsuleRaw = isPlainObject(raw.capsule) ? raw.capsule : {};
   const enabled = capsuleRaw.enabled !== false; // 缺省即开，仅显式 false 关
+  const mode = CAPSULE_MODES.includes(capsuleRaw.mode) ? capsuleRaw.mode : 'detail';
+  const bg = normalizeCapsuleBg(capsuleRaw.bg);
+  const fontSize = CAPSULE_FONT_SIZES.includes(capsuleRaw.fontSize) ? capsuleRaw.fontSize : 11;
+  const squareSize = CAPSULE_SQUARE_SIZES.includes(capsuleRaw.squareSize) ? capsuleRaw.squareSize : 8;
   const codes = Array.isArray(capsuleRaw.codes)
     ? capsuleRaw.codes.filter((id) => typeof id === 'string' && validStockIds.has(id)).slice(0, MAX_CAPSULE_CODES)
     : [];
 
-  return { pollMs, colorMode, capsule: { enabled, codes } };
+  return { pollMs, colorMode, capsule: { enabled, mode, bg, fontSize, squareSize, codes } };
 }
 
 /**
@@ -188,6 +206,7 @@ module.exports = {
   normalizeNote,
   normalizeCategory,
   normalizeStock,
+  normalizeCapsuleBg,
   cleanName,
   SCHEMA_VERSION,
 };

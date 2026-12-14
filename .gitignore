@@ -1,6 +1,9 @@
 node_modules/
 dist/
+dist-next/
+.workbuddy/
 *.log
+*.pid
 .DS_Store
 data.json
 *.corrupt-*

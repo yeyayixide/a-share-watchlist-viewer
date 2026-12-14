@@ -144,6 +144,21 @@ test('stop 后不再调度', async () => {
   assert.equal(called, 0);
 });
 
+test('start 立即拉一次，不必等满一个间隔', async () => {
+  let called = 0;
+  const p = createPoller({
+    fetchQuotes: async () => { called++; return new Map([['sh600519', { id: 'sh600519', price: 10 }]]); },
+    getIds: () => ['sh600519'],
+    onQuotes: () => {},
+    now: () => new Date(),
+  });
+  p.setVisible(true, true);
+  p.start();
+  await new Promise((r) => setTimeout(r, 50));
+  p.stop();
+  assert.equal(called, 1, '启动后应立即请求一次，否则首屏一直显示 --');
+});
+
 test('getState 返回 quotes / lastSuccessAt / consecutiveFailures', async () => {
   const p = createPoller({
     fetchQuotes: async () => new Map([['sh600519', { id: 'sh600519', price: 10 }]]),
@@ -179,6 +194,60 @@ test('失败时保留上一次成功的行情（供渲染层标 stale）', async
   assert.equal(p.getState().consecutiveFailures, 1);
 });
 
+test('fetchOnce 不广播、不改失败计数', async () => {
+  let calls = 0;
+  let broadcast = 0;
+  const p = createPoller({
+    fetchQuotes: async () => { calls++; return new Map([['sh600519', { id: 'sh600519', price: 10 }]]); },
+    getIds: () => [],
+    onQuotes: () => { broadcast++; },
+    now: () => new Date(),
+  });
+  const got = await p.fetchOnce(['sh600519']);
+  assert.equal(got.get('sh600519').price, 10);
+  assert.equal(calls, 1);
+  assert.equal(broadcast, 0, 'fetchOnce 不应广播');
+  assert.equal(p.getState().consecutiveFailures, 0);
+});
+
+test('fetchOnce 失败返回空 Map 而不抛错', async () => {
+  const p = createPoller({
+    fetchQuotes: async () => { throw new Error('boom'); },
+    getIds: () => [],
+    onQuotes: () => {},
+    now: () => new Date(),
+  });
+  const got = await p.fetchOnce(['sh600519']);
+  assert.equal(got.size, 0);
+  assert.equal(p.getState().consecutiveFailures, 0, '不应影响轮询的失败计数');
+});
+
+test('seedQuote 立即让新加的股票有行情，不必等下一轮', async () => {
+  const p = createPoller({
+    fetchQuotes: async () => new Map(),
+    getIds: () => [],
+    onQuotes: () => {},
+    now: () => new Date(),
+  });
+  p.seedQuote('sh600519', { id: 'sh600519', price: 1547.13, name: '贵州茅台' });
+
+  const st = p.getState();
+  assert.equal(st.quotes.get('sh600519').price, 1547.13);
+  assert.equal(st.hasEverSucceeded, true, '有行情后不应再判为 missing');
+});
+
+test('seedQuote 忽略非法入参', async () => {
+  const p = createPoller({
+    fetchQuotes: async () => new Map(),
+    getIds: () => [],
+    onQuotes: () => {},
+    now: () => new Date(),
+  });
+  p.seedQuote('', { price: 1 });
+  p.seedQuote('sh600519', null);
+  assert.equal(p.getState().quotes.size, 0);
+  assert.equal(p.getState().hasEverSucceeded, false);
+});
 test('force 刷新绕过轮内缓存', async () => {
   let called = 0;
   const p = createPoller({

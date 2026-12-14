@@ -13,6 +13,12 @@
   "engines": {
     "node": ">=20"
   },
+  "build": {
+    "appId": "com.dsh.stockwatch",
+    "win": {
+      "icon": "assets/icon.ico"
+    }
+  },
   "devDependencies": {
     "electron": "^33.0.0",
     "electron-builder": "^25.0.0"

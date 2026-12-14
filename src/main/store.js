@@ -9,7 +9,7 @@
  * - mutate 在深拷贝的 draft 上执行，fn 抛错则内存与磁盘都不变。
  */
 
-const { mkdir, readFile, rename, writeFile, unlink } = require('node:fs/promises');
+const { mkdir, readFile, rename, writeFile, unlink, copyFile } = require('node:fs/promises');
 const { dirname } = require('node:path');
 
 const { normalizeData, defaultData } = require('./model.js');
@@ -31,6 +31,8 @@ function createStore({ filePath, logger } = {}) {
     const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
       await writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+      // 覆盖前留一份上一版，误删/误写时可直接回滚
+      try { await copyFile(filePath, `${filePath}.bak`); } catch { /* 首次运行没有旧文件 */ }
       await rename(tmp, filePath);
     } catch (e) {
       // 写失败时清掉 tmp，避免残留

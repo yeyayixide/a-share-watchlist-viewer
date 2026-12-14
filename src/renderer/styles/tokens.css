@@ -1,0 +1,93 @@
+/* 设计令牌：深色为默认，浅色跟随系统。
+   所有颜色/间距/字号集中在此，业务样式只引用变量。 */
+
+:root {
+  color-scheme: dark;
+
+  /* 表面阶梯 */
+  --bg: #0f1319;
+  --surface: #161c24;
+  --surface-2: #1c242e;
+  --surface-hover: #222c38;
+  --border: #263140;
+  --border-strong: #344154;
+
+  /* 文字阶梯 */
+  --text: #e6edf6;
+  --text-dim: #9aa8ba;
+  --text-faint: #63717f;
+
+  /* 涨跌语义（红涨绿跌为默认） */
+  --up: #f0524d;
+  --down: #1fbf75;
+  --flat: #8b98a8;
+
+  /* 功能色 */
+  --accent: #3d8bfd;
+  --accent-dim: #2a5fa8;
+  --warn: #d9a441;
+  --danger: #e05252;
+  --ok: #2fbf71;
+
+  /* 间距 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* 字号 */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+
+  /* 圆角 */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+
+  /* 字体 */
+  --font-ui: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-num: "SF Mono", "Cascadia Mono", Consolas, "Roboto Mono", monospace;
+}
+
+/* 绿涨红跌：交换语义色 */
+[data-color-mode="green-up"] {
+  --up: #1fbf75;
+  --down: #f0524d;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f5f7fa;
+    --surface: #ffffff;
+    --surface-2: #f0f3f7;
+    --surface-hover: #e8edf4;
+    --border: #dde3ec;
+    --border-strong: #c5cfdd;
+
+    --text: #1a2430;
+    --text-dim: #5a6675;
+    --text-faint: #8b95a3;
+
+    --up: #d92f2a;
+    --down: #0f9d58;
+    --flat: #6b7684;
+
+    --accent: #1f6feb;
+    --accent-dim: #8ab4f8;
+    --warn: #b07409;
+    --danger: #c62828;
+    --ok: #1a8f4f;
+  }
+
+  [data-color-mode="green-up"] {
+    --up: #0f9d58;
+    --down: #d92f2a;
+  }
+}

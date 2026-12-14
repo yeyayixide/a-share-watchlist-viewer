@@ -20,18 +20,30 @@ const IPC = {
   REFRESH_NOW: 'quotes:refreshNow',
   SET_CAPSULE_VISIBLE: 'capsule:setVisible',
   SHOW_MAIN: 'app:showMain',
+  SET_ACTIVE_TAB: 'app:setActiveTab',
+  HIDE_TO_TRAY: 'app:hideToTray',
   CAPSULE_MOVED: 'capsule:moved',
   CAPSULE_MENU: 'capsule:menu',
+  CAPSULE_RESIZE: 'capsule:resize',
+  CAPSULE_DRAG_START: 'capsule:dragStart',
+  CAPSULE_DRAG_END: 'capsule:dragEnd',
   ON_QUOTES: 'push:quotes',
   ON_STATE: 'push:state',
 };
 
-/** 刷新间隔可选档位（毫秒） */
-const POLL_OPTIONS = [5000, 10000, 15000, 30000, 60000];
-const DEFAULT_POLL_MS = 15000;
+/** 刷新间隔可选档位（毫秒）。最低 1 秒 */
+const POLL_OPTIONS = [1000, 2000, 3000, 5000, 10000, 15000, 30000, 60000];
+const DEFAULT_POLL_MS = 1000;
 
 /** 胶囊最多显示的标的数 */
 const MAX_CAPSULE_CODES = 8;
+
+/** 胶囊显示样式：明细（名称+价格+涨跌幅）/ 方块（涨跌幅方块，不显示名称） */
+const CAPSULE_MODES = ['detail', 'blocks'];
+
+/** 胶囊字号与方格边长可选档位（px） */
+const CAPSULE_FONT_SIZES = [10, 11, 12, 13, 14, 16];
+const CAPSULE_SQUARE_SIZES = [6, 8, 10, 12, 14];
 
 /** 备注最大长度（字符） */
 const MAX_NOTE_LEN = 200;
@@ -73,6 +85,9 @@ module.exports = {
   POLL_OPTIONS,
   DEFAULT_POLL_MS,
   MAX_CAPSULE_CODES,
+  CAPSULE_MODES,
+  CAPSULE_FONT_SIZES,
+  CAPSULE_SQUARE_SIZES,
   MAX_NOTE_LEN,
   BATCH_SIZE,
   BACKOFF_CAP_MS,

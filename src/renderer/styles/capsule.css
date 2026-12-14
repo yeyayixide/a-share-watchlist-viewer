@@ -1,0 +1,121 @@
+/* 悬浮胶囊：透明无边框置顶小窗。
+ *
+ * 不设 -webkit-app-region: drag —— 拖拽区会吞掉指针事件，双击与右键就都收不到。
+ * 拖动由渲染层 onmousedown 通知主进程跟随光标实现（任意位置按住即可拖）。
+ */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+html:active, body:active { cursor: grabbing; }
+
+/* 背景色由 settings.capsule.bg 注入；默认 transparent 时不描边不投影 */
+#capsule {
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border-radius: 8px;
+  overflow: hidden;
+}
+#capsule[data-bg="solid"] {
+  border: 1px solid rgba(52, 65, 84, 0.9);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+#body {
+  padding: 4px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  /* 透明背景下白字压在浅色壁纸上会糊，靠描边兜住可读性 */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  font-size: var(--cap-font, 11px);
+}
+
+/* 明细模式：行高固定（由字号推出），行数增加时窗口加高，不压缩 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--row-h, 22px);
+  line-height: var(--row-h, 22px);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row .name {
+  flex: 1 1 auto;
+  color: #e6edf6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row .price {
+  font-family: "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #e6edf6;
+  font-weight: 600;
+}
+
+.row .pct {
+  font-family: "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 52px;
+  text-align: right;
+}
+
+/* 方块模式：每只一行，1% 一格，无名称 */
+.block-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sq-gap, 2px);
+  height: var(--block-row-h, 18px);
+  overflow: hidden;
+}
+
+.sq {
+  width: var(--sq, 8px);
+  height: var(--sq, 8px);
+  border-radius: 1.5px;
+  flex: 0 0 auto;
+}
+.sq.up { background: #f0524d; }
+.sq.down { background: #1fbf75; }
+.sq.flat { background: #55606e; }
+.sq.is-missing { background: transparent; border: 1px dashed #55606e; }
+
+[data-color-mode="green-up"] .sq.up { background: #1fbf75; }
+[data-color-mode="green-up"] .sq.down { background: #f0524d; }
+
+.up { color: #f0524d; }
+.down { color: #1fbf75; }
+.flat { color: #8b98a8; }
+
+[data-color-mode="green-up"] .up { color: #1fbf75; }
+[data-color-mode="green-up"] .down { color: #f0524d; }
+
+.unavailable {
+  font-size: 11px;
+  line-height: 22px;
+  color: #d9a441;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.stale-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #d9a441;
+  flex: 0 0 auto;
+}

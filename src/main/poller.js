@@ -115,17 +115,23 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
     }
   }
 
-  function schedule() {
+  function schedule(delay) {
     if (!running) return;
-    const interval = currentInterval();
+    const interval = delay === undefined ? currentInterval() : delay;
     if (interval === null) {
       timer = null; // 暂停：等 setVisible 唤醒
       return;
     }
     timer = setTimeout(async () => {
       timer = null;
-      await refreshNow();
-      schedule();
+      // 定时轮次已经由 interval 节流，必须真拉一次；
+      // 走 TTL 判断会因为抖动把这一轮吞掉，实际间隔变成 2~3 个 interval
+      const startedAt = nowMs();
+      await refreshNow({ force: true });
+      // 扣掉本轮请求耗时，否则实际周期 = interval + 网络耗时，设 1 秒会跑成 1.4 秒。
+      // 剩余 <= 0（含首轮的 0ms 启动）交回 currentInterval()，避免立即重跑成死循环
+      const remain = interval - (nowMs() - startedAt);
+      schedule(remain > 0 ? remain : undefined);
     }, interval);
     if (typeof timer.unref === 'function') timer.unref();
   }
@@ -139,7 +145,8 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
   return {
     start() {
       running = true;
-      schedule();
+      // 首轮立即取一次（0ms），否则要等满一个间隔，启动首屏会一直是 `--`
+      schedule(0);
     },
     stop() {
       running = false;
@@ -156,6 +163,37 @@ function createPoller({ fetchQuotes, getIds, onQuotes, now = () => new Date(), n
     },
     setPollMs(ms) {
       if (Number.isFinite(ms) && ms > 0) pollMsProvider = () => ms;
+    },
+    /**
+     * 一次性取指定 id 的行情，不广播、不改缓存、不影响失败计数。
+     * 供「加入自选前校验行情」使用（规格 6.2）。
+     * @param {string[]} ids
+     * @returns {Promise<Map<string, object>>}
+     */
+    async fetchOnce(ids) {
+      if (!Array.isArray(ids) || ids.length === 0) return new Map();
+      try {
+        return await fetchQuotes(ids);
+      } catch (e) {
+        warn(`fetchOnce 失败: ${e?.message}`);
+        return new Map();
+      }
+    },
+    /**
+     * 把已取得的行情直接种进缓存，让新加的股票立刻有数据，
+     * 不必等下一轮轮询（否则用户会看到最长一个间隔的 `--`）。
+     * @param {string} id
+     * @param {object} quote
+     */
+    seedQuote(id, quote) {
+      if (typeof id !== 'string' || id === '') return;
+      if (!quote || typeof quote !== 'object') return;
+      quotes.set(id, quote);
+      if (!hasEverSucceeded) {
+        hasEverSucceeded = true;
+        lastSuccessMs = nowMs();
+        lastSuccessAt = now().toISOString();
+      }
     },
     getState() {
       return { quotes, lastSuccessAt, consecutiveFailures, hasEverSucceeded };
