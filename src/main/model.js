@@ -82,7 +82,9 @@ function normalizeCategory(raw, index) {
   const name = cleanText(raw.name, CATEGORY_NAME_MAX);
   if (!name) return null;
   const sort = Number.isSafeInteger(raw.sort) ? raw.sort : index + 1;
-  return { id, name, sort };
+  // 置顶分类：排序时排在所有未置顶分类之前；只认布尔 true
+  const pinned = raw.pinned === true;
+  return { id, name, sort, pinned };
 }
 
 /** 规范化一条自选股；非法返回 null */

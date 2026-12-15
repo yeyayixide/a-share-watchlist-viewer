@@ -105,6 +105,11 @@ const actions = {
     if (!res?.ok) toast(res?.error ?? '排序失败', 'error');
     return res;
   },
+  async setCategoryPin(id, pinned) {
+    const res = await window.api.setCategoryPin(id, pinned);
+    if (!res?.ok) toast(res?.error ?? '置顶失败', 'error');
+    return res;
+  },
   async searchSymbols(query) {
     const res = await window.api.searchSymbols(query);
     return res?.ok ? res.results : [];
@@ -137,7 +142,7 @@ const actions = {
 
 // 结构性变更成功后主动拉一次状态并重绘：不依赖轮询广播的时机，
 // 否则删除/排序/分类改动要等下一轮推送才可见（休市时可能等 60s）。
-for (const key of ['addStock', 'removeStock', 'reorderStocks', 'createCategory', 'renameCategory', 'deleteCategory', 'reorderCategories']) {
+for (const key of ['addStock', 'removeStock', 'reorderStocks', 'createCategory', 'renameCategory', 'deleteCategory', 'reorderCategories', 'setCategoryPin']) {
   const mutate = actions[key];
   actions[key] = async (...args) => {
     const res = await mutate.apply(actions, args);
@@ -174,7 +179,7 @@ function structureSignature(s) {
   const stocks = s.data?.stocks ?? [];
   const cats = s.data?.categories ?? [];
   const pins = (state.data?.settings?.topbar?.codes ?? []).join(',');
-  return `${stocks.map((x) => `${x.id}:${x.sort}:${(x.categoryIds ?? []).join('+')}:${x.note ?? ''}`).join('|')}#${cats.map((c) => `${c.id}:${c.name}:${c.sort}`).join(',')}#${pins}`;
+  return `${stocks.map((x) => `${x.id}:${x.sort}:${(x.categoryIds ?? []).join('+')}:${x.note ?? ''}`).join('|')}#${cats.map((c) => `${c.id}:${c.name}:${c.sort}:${c.pinned ? 1 : 0}`).join(',')}#${pins}`;
 }
 
 let lastSig = '';

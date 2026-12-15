@@ -277,6 +277,19 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
     return ok();
   });
 
+  // 置顶 / 取消置顶：置顶分类排在所有未置顶分类之前，组内顺序保持
+  handle(IPC.SET_CATEGORY_PIN, async (id, pinned) => {
+    let found = false;
+    await store.mutate((draft) => {
+      const c = draft.categories.find((x) => x.id === id);
+      if (!c) throw new Error('not-found');
+      c.pinned = pinned === true;
+      found = true;
+    });
+    broadcastState();
+    return found ? ok() : fail('not-found');
+  });
+
   /* ---------------------------------------------------------------- 设置 */
 
   handle(IPC.UPDATE_SETTINGS, async (patch) => {

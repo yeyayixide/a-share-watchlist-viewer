@@ -185,6 +185,21 @@ html, body {
 }
 .tab.is-active .count { color: var(--text-dim); }
 
+/* 置顶标记：可拖动的分类页签右上角小标签 */
+.tab .tab-pin {
+  font-size: var(--fs-xs);
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  margin-left: var(--sp-1);
+}
+
+.tab.is-dragging { opacity: .45; }
+.tab.is-drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tab.is-drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+
 .tab.is-editing {
   border-bottom-color: var(--accent);
 }

@@ -86,6 +86,14 @@ function stocksOfTab(state) {
 }
 
 /**
+ * 分类展示顺序：置顶分类在前，其余在后；同层内按 sort 升序。
+ * 拖动排序与置顶都只改变这个顺序。
+ */
+const sortCategories = (cats) => [...(cats ?? [])].sort(
+  (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || a.sort - b.sort,
+);
+
+/**
  * 构建 Tab 定义：全部 + 各分类 + 新建。
  *
  * 「全部」只放未分类的股票：从「全部」添加的才留在「全部」，
@@ -93,11 +101,16 @@ function stocksOfTab(state) {
  */
 function buildTabs(state) {
   const stocks = state.data?.stocks ?? [];
-  const categories = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
+  const categories = sortCategories(state.data?.categories);
 
   const tabs = [{ id: TAB_ALL, name: '全部', count: stocks.filter((s) => idsOf(s).length === 0).length }];
   for (const c of categories) {
-    tabs.push({ id: c.id, name: c.name, count: stocks.filter((s) => idsOf(s).includes(c.id)).length });
+    tabs.push({
+      id: c.id,
+      name: c.name,
+      count: stocks.filter((s) => idsOf(s).includes(c.id)).length,
+      pinned: c.pinned === true,
+    });
   }
 
   return tabs;
@@ -218,19 +231,35 @@ function renderTabs(state, actions) {
     paintFilter();
   };
 
+  // 拖动排序状态：只在同层（置顶/非置顶）之间移动，跨层由「置顶/取消置顶」决定
+  let draggingId = null;
+  let dropSide = null; // 'before' | 'after'
+  let dragJustEnded = false;
+  const clearDropMarks = () => {
+    for (const { btn } of buttons) btn.classList.remove('is-drop-before', 'is-drop-after');
+  };
+
   for (const tab of tabs) {
     const isCustom = tab.id !== TAB_ALL;
     const btn = el('button', 'tab' + (state.activeTab === tab.id ? ' is-active' : ''));
     btn.dataset.tabId = tab.id;
     btn.appendChild(el('span', '', tab.name));
+    if (tab.pinned) {
+      const mark = el('span', 'tab-pin', '顶');
+      mark.title = '已置顶';
+      btn.appendChild(mark);
+    }
     btn.appendChild(el('span', 'count', String(tab.count)));
 
     btn.onclick = () => {
+      if (dragJustEnded) { dragJustEnded = false; return; }
       if (tabFilter) clearFilter();
       actions.setActiveTab(tab.id);
     };
 
     if (isCustom) {
+      btn.draggable = true;
+      btn.title = '可拖动调整顺序；右键可置顶/重命名/删除';
       // 双击就地重命名
       btn.ondblclick = (ev) => {
         ev.stopPropagation();
@@ -240,6 +269,70 @@ function renderTabs(state, actions) {
       btn.oncontextmenu = (ev) => {
         ev.preventDefault();
         showTabMenu(ev, tab, state, actions);
+      };
+
+      btn.ondragstart = (ev) => {
+        draggingId = tab.id;
+        dropSide = null;
+        dragJustEnded = false;
+        btn.classList.add('is-dragging');
+        try {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', tab.id);
+        } catch { /* 忽略 */ }
+      };
+
+      btn.ondragover = (ev) => {
+        if (!draggingId || draggingId === tab.id) return;
+        const from = buttons.find((b) => b.tab.id === draggingId);
+        // 置顶与非置顶不混排：跨层不放行，避免松手后位置回弹
+        if (!from || Boolean(from.tab.pinned) !== Boolean(tab.pinned)) return;
+        ev.preventDefault();
+        try { ev.dataTransfer.dropEffect = 'move'; } catch { /* 忽略 */ }
+        const rect = btn.getBoundingClientRect();
+        dropSide = ev.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+        clearDropMarks();
+        btn.classList.add(dropSide === 'before' ? 'is-drop-before' : 'is-drop-after');
+      };
+
+      btn.ondragleave = () => {
+        btn.classList.remove('is-drop-before', 'is-drop-after');
+      };
+
+      btn.ondrop = async (ev) => {
+        ev.preventDefault();
+        const fromId = draggingId;
+        const targetId = tab.id;
+        const side = dropSide;
+        clearDropMarks();
+        btn.classList.remove('is-dragging');
+        draggingId = null;
+        dropSide = null;
+        if (!fromId || fromId === targetId || !side) return;
+        // 再校验一次层级：置顶与非置顶之间不允许通过拖拽换位
+        const cats = sortCategories(state.data?.categories);
+        const fromCat = cats.find((c) => c.id === fromId);
+        const targetCat = cats.find((c) => c.id === targetId);
+        if (!fromCat || !targetCat || Boolean(fromCat.pinned) !== Boolean(targetCat.pinned)) return;
+        dragJustEnded = true;
+        setTimeout(() => { dragJustEnded = false; }, 200);
+
+        // 以当前展示顺序为准重排分类 id 列表（保持置顶/非置顶各段相对顺序）
+        const ids = cats.map((c) => c.id);
+        const fromIdx = ids.indexOf(fromId);
+        if (fromIdx < 0) return;
+        ids.splice(fromIdx, 1);
+        const targetIdx = ids.indexOf(targetId);
+        if (targetIdx < 0) return;
+        ids.splice(side === 'before' ? targetIdx : targetIdx + 1, 0, fromId);
+        await actions.reorderCategories(ids);
+      };
+
+      btn.ondragend = () => {
+        btn.classList.remove('is-dragging');
+        clearDropMarks();
+        draggingId = null;
+        dropSide = null;
       };
     }
 
@@ -328,22 +421,29 @@ function showTabMenu(ev, tab, state, actions) {
     menu.appendChild(b);
   };
 
-  const ordered = (state.data?.categories ?? []).slice().sort((a, b) => a.sort - b.sort);
+  const ordered = sortCategories(state.data?.categories);
   const idx = ordered.findIndex((c) => c.id === tab.id);
+  const cur = idx >= 0 ? ordered[idx] : null;
+  const canMoveLeft = idx > 0 && Boolean(ordered[idx - 1].pinned) === Boolean(cur?.pinned);
+  const canMoveRight = idx >= 0 && idx < ordered.length - 1 && Boolean(ordered[idx + 1].pinned) === Boolean(cur?.pinned);
+
+  mk(cur?.pinned ? '取消置顶' : '置顶分类', () => {
+    actions.setCategoryPin(tab.id, !cur?.pinned);
+  });
 
   mk('重命名', () => {
     const btn = document.querySelector(`.tab[data-tab-id="${tab.id}"]`);
     if (btn) startRename(btn, tab, actions);
   });
 
-  if (idx > 0) {
+  if (canMoveLeft) {
     mk('左移', () => {
       const ids = ordered.map((c) => c.id);
       [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
       actions.reorderCategories(ids);
     });
   }
-  if (idx >= 0 && idx < ordered.length - 1) {
+  if (canMoveRight) {
     mk('右移', () => {
       const ids = ordered.map((c) => c.id);
       [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
@@ -985,7 +1085,7 @@ function currentCategoryId(state) {
 
 /** 行内「改分类」菜单：可多选（一只股票能同时属于多个分类），点选即生效，Esc/点外面关闭 */
 function openCategoryMenu(state, anchor, stock, actions) {
-  const cats = [...(state.data?.categories ?? [])].sort((a, b) => a.sort - b.sort);
+  const cats = sortCategories(state.data?.categories);
   closeCtxMenu();
   if (cats.length === 0) return;
 

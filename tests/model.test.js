@@ -217,6 +217,19 @@ test('capsule.codes 过滤掉不在自选中的 id，且不超过上限', () => 
   assert.equal(data.settings.capsule.codes[0], 'sh600519');
 });
 
+test('分类置顶字段：缺省 false，只认布尔 true', () => {
+  const { data } = normalizeData({
+    categories: [
+      { id: 'c_1', name: 'A', sort: 1 },
+      { id: 'c_2', name: 'B', sort: 2, pinned: true },
+      { id: 'c_3', name: 'C', sort: 3, pinned: 'yes' },
+    ],
+  });
+  assert.equal(data.categories.find((c) => c.id === 'c_1').pinned, false);
+  assert.equal(data.categories.find((c) => c.id === 'c_2').pinned, true);
+  assert.equal(data.categories.find((c) => c.id === 'c_3').pinned, false);
+});
+
 test('分类名剥控制字符并限长', () => {
   const { data } = normalizeData({
     categories: [{ id: 'c_1', name: '  核心\u0000持仓  ', sort: 1 }],

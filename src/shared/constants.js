@@ -11,6 +11,7 @@ const IPC = {
   RENAME_CATEGORY: 'category:rename',
   DELETE_CATEGORY: 'category:delete',
   REORDER_CATEGORIES: 'category:reorder',
+  SET_CATEGORY_PIN: 'category:setPin',
   SEARCH: 'symbol:search',
   GET_CHART: 'chart:get',
   UPDATE_SETTINGS: 'settings:update',

@@ -37,6 +37,7 @@ const api = {
   renameCategory: (id, name) => ipcRenderer.invoke(IPC.RENAME_CATEGORY, id, name),
   deleteCategory: (id) => ipcRenderer.invoke(IPC.DELETE_CATEGORY, id),
   reorderCategories: (orderedIds) => ipcRenderer.invoke(IPC.REORDER_CATEGORIES, orderedIds),
+  setCategoryPin: (id, pinned) => ipcRenderer.invoke(IPC.SET_CATEGORY_PIN, id, pinned),
 
   /* 设置与备份 */
   updateSettings: (patch) => ipcRenderer.invoke(IPC.UPDATE_SETTINGS, patch),
