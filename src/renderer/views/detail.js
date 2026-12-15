@@ -92,7 +92,10 @@ function renderHead(stock, state, actions) {
   head.appendChild(back);
 
   head.appendChild(el('span', 'd-name', stock.name));
-  head.appendChild(el('span', 'd-code', stock.code));
+  // 指数与股票同号（sh000001 vs sz000001），详情页直接显示带前缀的 id 以免歧义
+  const isIndex = /^(sh000|sz399|bj899)/.test(String(stock.id ?? ''));
+  head.appendChild(el('span', 'd-code', isIndex ? stock.id : stock.code));
+  if (isIndex) head.appendChild(el('span', 'idx-tag', '指'));
 
   const quote = state.quotes?.[stock.id] ?? null;
   const status = state.status?.[stock.id] ?? 'missing';

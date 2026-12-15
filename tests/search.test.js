@@ -135,3 +135,43 @@ test('sh 这类前缀不会被当成代码前缀而全量命中', async () => {
   const all = await s.search('sz');
   assert.ok(all.length <= 12);
 });
+
+test('指数：名称 / 拼音 / 前缀代码 / 裸代码都能搜到', async () => {
+  const s = createSearch({ poolPath: POOL });
+
+  const byName = await s.search('上证指数');
+  assert.equal(byName[0].id, 'sh000001');
+  assert.equal(byName[0].kind, 'index');
+  assert.equal(byName[0].market, 'sh');
+
+  const byPy = await s.search('szzs');
+  assert.equal(byPy[0].id, 'sh000001', 'szzs → 上证指数');
+
+  const byPrefixed = await s.search('sh000001');
+  assert.equal(byPrefixed[0].id, 'sh000001', '写了 sh 前缀应把上证指数排第一');
+  assert.ok(byPrefixed.some((c) => c.id === 'sz000001'), '同号股票仍应出现在候选里');
+
+  const byBare = await s.search('000001');
+  assert.equal(byBare[0].id, 'sz000001', '裸 000001 优先深市平安银行');
+  assert.ok(byBare.some((c) => c.id === 'sh000001' && c.kind === 'index'), '同号指数也要能给到');
+
+  const szIdx = await s.search('399001');
+  assert.equal(szIdx[0].id, 'sz399001');
+  assert.equal(szIdx[0].kind, 'index');
+
+  const csi = await s.search('hs300');
+  assert.equal(csi[0].id, 'sh000300', 'hs300 首选沪深300指数');
+
+  const bj = await s.search('北证50');
+  assert.ok(bj.some((c) => c.id === 'bj899050' && c.kind === 'index'));
+});
+
+test('同号指数与股票 id 不同，互不覆盖', async () => {
+  const s = createSearch({ poolPath: POOL });
+  const r = await s.search('000001', 20);
+  const stock = r.find((c) => c.id === 'sz000001');
+  const index = r.find((c) => c.id === 'sh000001');
+  assert.ok(stock && index);
+  assert.equal(stock.name, '平安银行');
+  assert.equal(index.name, '上证指数');
+});

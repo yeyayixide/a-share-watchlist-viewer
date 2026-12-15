@@ -12,6 +12,7 @@ const {
   decodeGbk,
   toNum,
 } = require('../src/main/quotes.js');
+const { parseMinute, parseKline } = require('../src/main/kline.js');
 
 const fixture = (name) => readFileSync(join(__dirname, 'fixtures', name), 'utf8');
 
@@ -102,6 +103,76 @@ test('非法号段（B 股等）被忽略，场内 ETF 正常解析', () => {
   assert.equal(q.changePct, -0.34);
   assert.equal(q.volume, 1381537 * 100, '基金成交量按手 ×100');
   assert.equal(q.amount, 56052 * 10000);
+});
+
+test('指数快照可解析，且与同号股票互不混淆', () => {
+  const idx = new Array(88).fill('');
+  idx[1] = '上证指数';
+  idx[2] = '000001';
+  idx[3] = '3624.52';
+  idx[4] = '3632.59';
+  idx[5] = '3615.52';
+  idx[6] = '189699383';
+  idx[30] = '20261215101521';
+  idx[31] = '-8.07';
+  idx[32] = '-0.22';
+  idx[33] = '3629.14';
+  idx[34] = '3615.52';
+  idx[37] = '25141735';
+  const stock = new Array(88).fill('');
+  stock[1] = '平安银行';
+  stock[2] = '000001';
+  stock[3] = '11.50';
+  stock[4] = '11.40';
+  stock[6] = '1000';
+  stock[30] = '20261215101521';
+
+  const m = parseTencentSnapshot(`v_sh000001="${idx.join('~')}";v_sz000001="${stock.join('~')}";`);
+  const q = m.get('sh000001');
+  assert.ok(q, '上证指数应被解析');
+  assert.equal(q.id, 'sh000001');
+  assert.equal(q.name, '上证指数');
+  assert.equal(q.price, 3624.52);
+  assert.equal(q.prevClose, 3632.59);
+  assert.equal(q.change, -8.07);
+  assert.equal(q.changePct, -0.22);
+  assert.equal(q.high, 3629.14);
+  assert.equal(q.low, 3615.52);
+  assert.equal(q.amount, 25141735 * 10000);
+  assert.equal(m.get('sz000001').name, '平安银行', '同号股票不受影响');
+});
+
+test('指数分钟序列（09:30 起）与无前复权 K 线可解析', () => {
+  const minuteJson = {
+    data: {
+      sh000001: {
+        data: { date: '20261215', data: ['0930 3615.52 4007114 4847902399.20', '0931 3617.00 4100000 4900000000.00'] },
+        qt: { sh000001: ['1', '上证指数', '000001', '3615.52', '3632.59'] },
+      },
+    },
+  };
+  const m = parseMinute(minuteJson, 'sh000001');
+  assert.equal(m.date, '2026-12-15');
+  assert.equal(m.prevClose, 3632.59);
+  assert.equal(m.points[0].t, '09:30');
+  assert.equal(m.points[0].price, 3615.52);
+  assert.equal(m.points[1].volume, 4100000 - 4007114);
+
+  const klineJson = {
+    data: {
+      sh000001: {
+        day: [
+          ['2026-12-08', '3600.10', '3639.59', '3644.41', '3583.17', '463646977.000'],
+          ['2026-12-09', '3639.59', '3624.52', '3640.00', '3610.00', '450000000.000'],
+        ],
+      },
+    },
+  };
+  const k = parseKline(klineJson, 'sh000001', 'day');
+  assert.equal(k.adjusted, false, '指数无前复权数据，如实标注不复权');
+  assert.equal(k.bars.length, 2);
+  assert.equal(k.bars[0].close, 3639.59);
+  assert.equal(k.bars[1].date, '2026-12-09');
 });
 
 test('空/垃圾输入返回空 Map 而不抛错', () => {

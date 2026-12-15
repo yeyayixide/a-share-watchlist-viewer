@@ -117,6 +117,26 @@ test('场内基金（ETF/LOF）可入自选，B 股等仍被丢弃', () => {
   assert.deepEqual(data.stocks.map((s) => s.id), ['sh510300', 'sz159915']);
 });
 
+test('指数可入自选（带前缀 id 与同号股票区分）', () => {
+  const { data } = normalizeData({
+    stocks: [
+      { id: 'sh000001', code: 'sh000001', name: '上证指数' },
+      { id: 'sz399001', code: '399001', name: '深证成指' },
+      { id: 'bj899050', code: '899050', name: '北证50' },
+      { id: 'sz000001', code: '000001', name: '平安银行' },
+    ],
+  });
+  assert.deepEqual(data.stocks.map((s) => s.id), ['sh000001', 'sz399001', 'bj899050', 'sz000001']);
+  assert.equal(data.stocks[0].name, '上证指数');
+
+  // 往返规范化（store.mutate 每次都会走 normalizeData）：指数 id 不得被 code 号段改写
+  const again = normalizeData({ stocks: [{ id: 'sh000001', code: '000001', name: '上证指数' }] }).data;
+  assert.equal(again.stocks[0].id, 'sh000001');
+  assert.equal(again.stocks[0].code, '000001');
+  const stock = normalizeData({ stocks: [{ id: 'sz000001', code: '000001', name: '平安银行' }] }).data;
+  assert.equal(stock.stocks[0].id, 'sz000001');
+});
+
 test('topbar.codes 过滤掉不在自选中的 id，且不超过上限', () => {
   const many = Array.from({ length: 8 }, (_, i) => stock({
     id: `sh60051${i}`,

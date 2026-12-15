@@ -10,7 +10,7 @@
  */
 
 const { readFile } = require('node:fs/promises');
-const { normalizeCode } = require('../shared/codes.js');
+const { normalizeCode, isIndexCode } = require('../shared/codes.js');
 
 const DEFAULT_LIMIT = 12;
 
@@ -41,13 +41,17 @@ function createSearch({ poolPath, logger } = {}) {
         if (!Array.isArray(raw)) throw new Error('标的池不是数组');
         pool = raw
           .map((r) => {
-            const n = normalizeCode(typeof r?.code === 'string' ? r.code : '');
+            // 指数条目带 market（如 sh000001 上证指数，不能按 00 号段推成 sz000001）
+            const market = typeof r?.market === 'string' ? r.market.trim().toLowerCase() : '';
+            const rawCode = typeof r?.code === 'string' ? r.code.trim() : '';
+            const n = normalizeCode(market ? market + rawCode : rawCode);
             if (!n) return null; // 非法号段（B 股、非标准代码等）不进池
             const name = typeof r.name === 'string' ? r.name.trim() : n.code;
             return {
               id: n.id,
               code: n.code,
               market: n.market,
+              kind: isIndexCode(n.id) ? 'index' : 'security',
               name,
               key: stripSpaces(name).toLowerCase(),
               py: normPinyin(r.py),
@@ -84,6 +88,8 @@ function createSearch({ poolPath, logger } = {}) {
     const qName = stripSpaces(q).toLowerCase();
     // 仅纯数字才参与代码匹配；否则像「sh」剥离前缀后成空串会全量命中
     const qDigits = /^\d+$/.test(qBare) ? qBare : null;
+    // 用户显式写了交易所前缀（如 sh000001）：同号冲突时优先匹配该市场的条目
+    const qMarket = /^(sh|sz|bj)/.exec(qLower)?.[1] ?? null;
     // 仅纯字母参与拼音匹配
     const qAlpha = /^[a-z]+$/.test(qLower) ? qLower : null;
     // 字母 + 数字混输（如 hs300 / hs300etf）：前半按拼音、后半按名称里的数字字母原样匹配
@@ -100,6 +106,7 @@ function createSearch({ poolPath, logger } = {}) {
       if (qDigits) {
         if (item.code === qDigits) score = 100;
         else if (item.code.startsWith(qDigits)) score = 80;
+        if (score > 0 && qMarket && item.market === qMarket) score += 5;
       }
       if (score === 0 && qName) {
         if (item.key === qName) score = 90;
@@ -131,12 +138,13 @@ function createSearch({ poolPath, logger } = {}) {
       code: item.code,
       name: item.name,
       market: item.market,
+      kind: item.kind,
       inPool: true,
     }));
 
-    // 池中没有精确命中，但输入本身是合法 A 股代码 → 补一条待校验候选
+    // 池中没有精确命中，但输入本身是合法代码 → 补一条待校验候选
     if (direct && !out.some((c) => c.id === direct.id)) {
-      out.unshift({ id: direct.id, code: direct.code, name: direct.code, market: direct.market, inPool: false });
+      out.unshift({ id: direct.id, code: direct.code, name: direct.code, market: direct.market, kind: isIndexCode(direct.id) ? 'index' : 'security', inPool: false });
       if (out.length > max) out.length = max;
     }
 

@@ -89,10 +89,13 @@ function normalizeCategory(raw, index) {
 function normalizeStock(raw, index) {
   if (!isPlainObject(raw)) return null;
 
-  const normalized = normalizeCode(typeof raw.code === 'string' ? raw.code : raw.id);
+  // 身份以号段推导为准；但指数与股票同号（sh000001 上证指数 vs sz000001 平安银行），
+  // 存储的 id 与 code 指向同一只时以 id 为准，才能保住带市场前缀的指数身份
+  const byId = typeof raw.id === 'string' ? normalizeCode(raw.id) : null;
+  const byCode = normalizeCode(typeof raw.code === 'string' ? raw.code : raw.id);
+  const normalized = byId && byCode && byId.code === byCode.code ? byId : (byCode ?? byId);
   if (!normalized) return null;
 
-  // 身份以号段推导为准，不信任存储里的 id/market 字段
   // 分类：一只股票可同时在多个分类里（categoryIds）；旧的单值 categoryId 读入时自动升级成数组
   const rawIds = Array.isArray(raw.categoryIds)
     ? raw.categoryIds

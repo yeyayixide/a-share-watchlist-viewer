@@ -24,9 +24,12 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-/** 基金（ETF/LOF：沪 5xxxxx、深 15/16/18xxxx）价格 3 位小数，股票 2 位 */
+/** 基金（ETF/LOF：沪 5xxxxx、深 15/16/18xxxx）价格 3 位小数，股票与指数 2 位 */
 const isFundCode = (code) => /^(5\d|1[5-8])/.test(String(code ?? ''));
 const fmtPrice = (v, code) => (v === null || v === undefined ? '--' : v.toFixed(isFundCode(code) ? 3 : 2));
+
+/** 指数 id：沪 000xxx、深 399xxx、北 899xxx（与同号股票靠前缀区分） */
+const isIndexId = (id) => /^(sh000|sz399|bj899)/.test(String(id ?? ''));
 
 const fmtPct = (v) => {
   if (v === null || v === undefined) return '--';
@@ -441,6 +444,7 @@ function renderRow(stock, state, actions) {
 
   const nameTd = el('td', 'name');
   nameTd.textContent = stock.name;
+  if (isIndexId(stock.id)) nameTd.appendChild(el('span', 'idx-tag', '指'));
   tr.appendChild(nameTd);
 
   const priceTd = el('td', 'price num');
@@ -724,8 +728,9 @@ function renderAddbar(state, actions) {
       const inThis = existing ? (catId === null ? true : idsOf(existing).includes(catId)) : false;
       if (inThis) item.classList.add('is-added');
 
-      item.appendChild(el('span', 's-code', c.code));
+      item.appendChild(el('span', 's-code', c.kind === 'index' ? c.id : c.code));
       item.appendChild(el('span', 's-name', c.name));
+      if (c.kind === 'index') item.appendChild(el('span', 'idx-tag', '指'));
       if (inThis) item.appendChild(el('span', 's-hint', catId ? '已在本分类' : '已在自选'));
       else if (existing) item.appendChild(el('span', 's-hint', '可加入本分类'));
       else if (!c.inPool) item.appendChild(el('span', 's-hint', '待校验'));

@@ -398,6 +398,19 @@ tr:hover .row-actions { opacity: 1; }
 .suggest-item .s-name { flex: 1 1 auto; }
 .suggest-item .s-hint { font-size: var(--fs-xs); color: var(--text-faint); }
 
+/* 指数标记：与同号股票（sh000001 / sz000001）区分 */
+.idx-tag {
+  display: inline-block;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  padding: 1px 4px;
+  margin-left: var(--sp-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  vertical-align: middle;
+}
+
 /* ---------------------------------------------------------------- 详情页 */
 
 .detail {
