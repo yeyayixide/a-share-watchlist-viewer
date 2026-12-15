@@ -14,6 +14,7 @@ const { createSearch } = require('./search.js');
 const { fetchSnapshots } = require('./quotes.js');
 const { fetchChart, createChartCache } = require('./kline.js');
 const { createPoller } = require('./poller.js');
+const { createAuctionRecorder } = require('./auction.js');
 const { computePollIds: computePollIdsOf } = require('./scope.js');
 const { createWindows } = require('./windows.js');
 const { registerIpc } = require('./ipc.js');
@@ -86,10 +87,15 @@ function bootstrap() {
       logger,
     });
 
+    // 集合竞价 9:15–9:25 的快照价：分时接口不落库，只能在轮询时自行留存
+    const auction = createAuctionRecorder();
+
     poller = createPoller({
       fetchQuotes: (ids) => fetchSnapshots(ids, { logger }),
       getIds: () => computePollIds(),
       onQuotes: (quotes) => {
+        // 先记竞价点，再做广播：广播中途抛错也不影响采集
+        try { auction.record(quotes); } catch (e) { logger.warn('竞价记录失败', e?.message); }
         // 广播状态而非裸行情：渲染层需要 status 才能正确渲染四态
         try {
           const { buildState } = require('./ipc.js');
@@ -105,7 +111,7 @@ function bootstrap() {
 
     const charts = createChartCache({ fetchChart });
 
-    registerIpc({ ipcMain, store, poller, search, charts, windows, scope, logger });
+    registerIpc({ ipcMain, store, poller, search, charts, windows, scope, auction, logger });
 
     // 可见性变化驱动轮询节奏
     windows.onEvent((kind) => {

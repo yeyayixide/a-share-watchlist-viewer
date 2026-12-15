@@ -179,6 +179,15 @@ function msUntilPollingWindow(date, win = DEFAULT_POLL_WINDOW) {
   return 60 * 60 * 1000; // 兜底：一小时后重算（覆盖长假等情况）
 }
 
+/** 集合竞价时段 9:15–9:25（含）。快照此时有价，但分时接口不落库，只能自行采集 */
+function isAuctionTime(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  const day = d.getDay();
+  if (day === 0 || day === 6) return false;
+  const minutes = d.getHours() * 60 + d.getMinutes();
+  return minutes >= 9 * 60 + 15 && minutes <= 9 * 60 + 25;
+}
+
 module.exports = {
   IPC,
   POLL_OPTIONS,
@@ -193,6 +202,7 @@ module.exports = {
   COLOR_MODES,
   SCHEMA_VERSION,
   isTradingTime,
+  isAuctionTime,
   DEFAULT_POLL_WINDOW,
   hhmmToMinutes,
   normalizePollWindow,

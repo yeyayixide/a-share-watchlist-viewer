@@ -14,6 +14,7 @@ const { IPC, SCHEMA_VERSION, CAPSULE_MODES, CAPSULE_FONT_SIZES, CAPSULE_SQUARE_S
 const { normalizeCode } = require('../shared/codes.js');
 const { normalizeData, normalizeCapsuleBg } = require('./model.js');
 const { computeQuoteStatus } = require('./poller.js');
+const { applyAuctionPoints } = require('./auction.js');
 const { isTradingTime, isPollingWindow, normalizePollWindow } = require('../shared/constants.js');
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
@@ -57,7 +58,7 @@ function buildState({ store, poller, now = () => new Date() }) {
  *   charts: object, windows: object, logger?: object,
  * }} deps
  */
-function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, logger }) {
+function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, auction, logger }) {
   const warn = (...args) => { try { logger?.warn?.(...args); } catch { /* 静默 */ } };
 
   /** 统一包装：错误不外抛，返回 { ok:false, error } */
@@ -94,7 +95,20 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, l
   handle(IPC.GET_CHART, async (id, period) => {
     const normalized = normalizeCode(id);
     if (!normalized) return fail('invalid-code');
-    const chart = await charts.get(normalized.id, period);
+    let chart = await charts.get(normalized.id, period);
+
+    // 分时接口不给 9:15–9:25 的竞价点，用轮询时自己采的补上
+    if (period === 'minute' && auction) {
+      const now = new Date();
+      const p2 = (n) => String(n).padStart(2, '0');
+      const today = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+      const pre = auction.pointsFor(normalized.id, today);
+      if (pre.length > 0) {
+        const live = poller.getState().quotes.get(normalized.id) ?? null;
+        chart = applyAuctionPoints(chart, pre, today, live?.prevClose ?? null);
+      }
+    }
+
     return ok({ chart });
   });
 
