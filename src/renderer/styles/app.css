@@ -111,17 +111,52 @@ html, body {
 
 /* ---------------------------------------------------------------- Tab 栏 */
 
+.tabs-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
 .tabs {
   display: flex;
   align-items: stretch;
   gap: var(--sp-1);
-  padding: 0 var(--sp-4);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
   overflow-x: auto;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   scrollbar-width: thin;
 }
+
+.tab.is-hidden { display: none; }
+
+.tab-no-match {
+  align-self: center;
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.tab-no-match.is-hidden { display: none; }
+
+/* 分类搜索框：固定在页签栏右侧，输入即可快速定位分类 */
+.tab-search {
+  align-self: center;
+  flex: 0 0 auto;
+  width: 132px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 4px 8px;
+  outline: none;
+}
+.tab-search:focus { border-color: var(--accent); }
+.tab-search::placeholder { color: var(--text-faint); }
 
 .tab {
   appearance: none;

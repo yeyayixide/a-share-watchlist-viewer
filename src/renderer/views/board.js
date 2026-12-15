@@ -179,9 +179,44 @@ function paintTopbarPins(wrap, state, actions) {
 
 /* ---------------------------------------------------------------- Tab 栏 */
 
+/** 分类过滤词：输入框在 tab 栏右侧，重绘时保留当前过滤词 */
+let tabFilter = '';
+/** 归一化：忽略大小写与空白 */
+const normTabQuery = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, '');
+
 function renderTabs(state, actions) {
+  const bar = el('div', 'tabs-bar');
   const wrap = el('div', 'tabs');
+  const emptyHint = el('span', 'tab-no-match is-hidden', '无匹配分类');
   const tabs = buildTabs(state);
+  const buttons = [];
+
+  const input = el('input', 'tab-search');
+  input.type = 'search';
+  input.id = 'tab-search';
+  input.placeholder = '搜索分类';
+  input.value = tabFilter;
+  input.autocomplete = 'off';
+  input.title = '输入分类名快速定位，回车跳到第一个匹配，Esc 清空';
+
+  // 就地显隐已有页签（不重建 DOM，输入时不丢焦点）
+  const paintFilter = () => {
+    const q = normTabQuery(tabFilter);
+    let visible = 0;
+    for (const { tab, btn } of buttons) {
+      // 「全部」不是分类，过滤时始终保留，随时能回首页
+      const hit = tab.id === TAB_ALL || q === '' || normTabQuery(tab.name).includes(q);
+      btn.classList.toggle('is-hidden', !hit);
+      if (hit) visible++;
+    }
+    emptyHint.classList.toggle('is-hidden', !(q !== '' && visible <= 1));
+  };
+
+  const clearFilter = () => {
+    tabFilter = '';
+    input.value = '';
+    paintFilter();
+  };
 
   for (const tab of tabs) {
     const isCustom = tab.id !== TAB_ALL;
@@ -190,7 +225,10 @@ function renderTabs(state, actions) {
     btn.appendChild(el('span', '', tab.name));
     btn.appendChild(el('span', 'count', String(tab.count)));
 
-    btn.onclick = () => actions.setActiveTab(tab.id);
+    btn.onclick = () => {
+      if (tabFilter) clearFilter();
+      actions.setActiveTab(tab.id);
+    };
 
     if (isCustom) {
       // 双击就地重命名
@@ -206,6 +244,7 @@ function renderTabs(state, actions) {
     }
 
     wrap.appendChild(btn);
+    buttons.push({ tab, btn });
   }
 
   const addBtn = el('button', 'tab-add', '+');
@@ -218,7 +257,31 @@ function renderTabs(state, actions) {
   };
   wrap.appendChild(addBtn);
 
-  return wrap;
+  input.oninput = () => {
+    tabFilter = input.value;
+    paintFilter();
+  };
+  input.onkeydown = (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      // 只跳分类；「全部」常显但不算搜索结果
+      const hit = buttons.find((b) => b.tab.id !== TAB_ALL && !b.btn.classList.contains('is-hidden'));
+      if (!hit) return;
+      const id = hit.tab.id;
+      clearFilter();
+      actions.setActiveTab(id);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      clearFilter();
+    }
+  };
+
+  paintFilter();
+
+  bar.appendChild(wrap);
+  bar.appendChild(emptyHint);
+  bar.appendChild(input);
+  return bar;
 }
 
 function startRename(btn, tab, actions) {

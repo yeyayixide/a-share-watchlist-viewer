@@ -169,12 +169,12 @@ function applyState(payload) {
   applyColorMode();
 }
 
-/** 结构签名：股票 id/顺序/分类/备注 + 分类列表。变化时必须整表重建，不能只刷行情单元格 */
+/** 结构签名：股票 id/顺序/分类/备注 + 分类列表（id、名称、顺序）。变化时必须整表重建，不能只刷行情单元格 */
 function structureSignature(s) {
   const stocks = s.data?.stocks ?? [];
   const cats = s.data?.categories ?? [];
   const pins = (state.data?.settings?.topbar?.codes ?? []).join(',');
-  return `${stocks.map((x) => `${x.id}:${x.sort}:${(x.categoryIds ?? []).join('+')}:${x.note ?? ''}`).join('|')}#${cats.map((c) => c.id).join(',')}#${pins}`;
+  return `${stocks.map((x) => `${x.id}:${x.sort}:${(x.categoryIds ?? []).join('+')}:${x.note ?? ''}`).join('|')}#${cats.map((c) => `${c.id}:${c.name}:${c.sort}`).join(',')}#${pins}`;
 }
 
 let lastSig = '';

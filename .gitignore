@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-next/
 dist-next-build/
+dist-new/
 .workbuddy/
 *.log
 *.pid
