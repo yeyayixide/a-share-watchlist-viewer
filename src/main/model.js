@@ -10,6 +10,7 @@ const {
   POLL_OPTIONS,
   DEFAULT_POLL_MS,
   MAX_CAPSULE_CODES,
+  MAX_TOPBAR_CODES,
   CAPSULE_MODES,
   CAPSULE_FONT_SIZES,
   CAPSULE_SQUARE_SIZES,
@@ -67,6 +68,7 @@ function defaultData() {
       pollMs: DEFAULT_POLL_MS,
       colorMode: 'red-up',
       capsule: { enabled: true, mode: 'detail', bg: 'transparent', fontSize: 11, squareSize: 8, codes: [] },
+      topbar: { codes: [] },
       pollWindow: { ...DEFAULT_POLL_WINDOW },
     },
   };
@@ -91,15 +93,21 @@ function normalizeStock(raw, index) {
   if (!normalized) return null;
 
   // 身份以号段推导为准，不信任存储里的 id/market 字段
-  const categoryId = typeof raw.categoryId === 'string' && raw.categoryId.trim() !== ''
-    ? raw.categoryId.trim()
-    : null;
+  // 分类：一只股票可同时在多个分类里（categoryIds）；旧的单值 categoryId 读入时自动升级成数组
+  const rawIds = Array.isArray(raw.categoryIds)
+    ? raw.categoryIds
+    : typeof raw.categoryId === 'string' && raw.categoryId.trim() !== ''
+      ? [raw.categoryId.trim()]
+      : [];
+  const categoryIds = [...new Set(
+    rawIds.filter((x) => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()),
+  )];
 
   return {
     id: normalized.id,
     code: normalized.code,
     name: cleanName(raw.name) || normalized.code,
-    categoryId,
+    categoryIds,
     note: normalizeNote(raw.note),
     sort: Number.isSafeInteger(raw.sort) ? raw.sort : index + 1,
     addedAt: isoOr(raw.addedAt, new Date(0).toISOString()),
@@ -135,10 +143,16 @@ function normalizeSettings(raw, validStockIds) {
     ? capsuleRaw.codes.filter((id) => typeof id === 'string' && validStockIds.has(id)).slice(0, MAX_CAPSULE_CODES)
     : [];
 
+  const topbarRaw = isPlainObject(raw.topbar) ? raw.topbar : {};
+  const topbarCodes = Array.isArray(topbarRaw.codes)
+    ? topbarRaw.codes.filter((id) => typeof id === 'string' && validStockIds.has(id)).slice(0, MAX_TOPBAR_CODES)
+    : [];
+
   return {
     pollMs,
     colorMode,
     capsule: { enabled, mode, bg, fontSize, squareSize, codes },
+    topbar: { codes: topbarCodes },
     pollWindow: normalizePollWindow(raw.pollWindow),
   };
 }
@@ -179,7 +193,7 @@ function normalizeData(raw) {
   });
   categories.sort((a, b) => a.sort - b.sort);
 
-  // 股票：丢弃非法、去重 id、categoryId 指向不存在的分类则置 null
+  // 股票：丢弃非法、去重 id、分类 id 指向不存在的分类则剔除
   const stocks = [];
   const stockIds = new Set();
   const rawStocks = Array.isArray(raw.stocks) ? raw.stocks : [];
@@ -189,9 +203,7 @@ function normalizeData(raw) {
       dropped++;
       return;
     }
-    if (stock.categoryId !== null && !categoryIds.has(stock.categoryId)) {
-      stock.categoryId = null;
-    }
+    stock.categoryIds = stock.categoryIds.filter((id) => categoryIds.has(id));
     stockIds.add(stock.id);
     stocks.push(stock);
   });

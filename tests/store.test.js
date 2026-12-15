@@ -12,7 +12,7 @@ const stock = (over = {}) => ({
   id: 'sh600519',
   code: '600519',
   name: '贵州茅台',
-  categoryId: null,
+  categoryIds: [],
   note: '',
   sort: 1,
   addedAt: '2026-01-01T00:00:00.000Z',
@@ -138,7 +138,7 @@ test('replace 成功后覆盖全部数据', async () => {
     await store.replace({
       schemaVersion: 1,
       categories: [{ id: 'c_1', name: '新分类', sort: 1 }],
-      stocks: [stock({ name: '新的', categoryId: 'c_1' })],
+      stocks: [stock({ name: '新的', categoryIds: ['c_1'] })],
       settings: { pollMs: 30000 },
     });
 

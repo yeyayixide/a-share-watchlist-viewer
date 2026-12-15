@@ -1,20 +1,35 @@
 'use strict';
 
 /**
- * A 股代码规范化与市场推导（纯函数，无 IO）。
+ * A 股与场内基金（ETF/LOF）代码规范化与市场推导（纯函数，无 IO）。
  *
  * 号段是权威：用户写错交易所前缀时以号段为准并纠正。
- * 只接受沪深京三市的 A 股号段，其它一律返回 null。
+ * 支持：沪深京 A 股 + 沪市基金（50/51/52/53/55/56/58）+ 深市基金（15/16），其它一律返回 null。
  */
 
 /** 号段 → 市场。顺序无关，两字符前缀互不重叠。 */
 const PREFIX_TO_MARKET = [
   ['60', 'sh'], // 上交所主板
   ['68', 'sh'], // 科创板
+  ['50', 'sh'], // 上交所 LOF / 封闭式基金
+  ['51', 'sh'], // 上交所 ETF
+  ['52', 'sh'], // 上交所 ETF（新号段）
+  ['53', 'sh'], // 上交所 ETF
+  ['55', 'sh'], // 上交所 ETF
+  ['56', 'sh'], // 上交所 ETF
+  ['58', 'sh'], // 上交所 ETF（含科创 50 等）
   ['00', 'sz'], // 深交所主板
   ['30', 'sz'], // 创业板
+  ['15', 'sz'], // 深交所 ETF（159xxx）
+  ['16', 'sz'], // 深交所 LOF（16xxxx）
   ['92', 'bj'], // 北交所
 ];
+
+/** 是否场内基金（用于价格 3 位小数、成交量单位等差异处理） */
+function isFundCode(code) {
+  const c = String(code ?? '').replace(/^(sh|sz|bj)/i, '');
+  return /^5\d{5}$/.test(c) || /^1[5-8]\d{4}$/.test(c);
+}
 
 const CODE_RE = /^\d{6}$/;
 
@@ -58,4 +73,4 @@ function isAShareCode(input) {
   return normalizeCode(input) !== null;
 }
 
-module.exports = { normalizeCode, marketOf, isAShareCode, PREFIX_TO_MARKET };
+module.exports = { normalizeCode, marketOf, isAShareCode, isFundCode, PREFIX_TO_MARKET };

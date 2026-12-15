@@ -72,6 +72,8 @@ function bootstrap() {
     }
 
     const search = createSearch({ poolPath: POOL_PATH, logger });
+    // 启动后在后台预热标的池（约 7600 条，含拼音），首次输入搜索不再等读盘
+    Promise.resolve().then(() => search.warm?.()).catch(() => {});
 
     // 轮询范围：当前自选页面 + 胶囊显示的标的（不是全部自选）
     const scope = { tab: 'all' };

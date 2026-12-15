@@ -84,7 +84,7 @@ function parseTencentSnapshot(text) {
     if (!body) continue; // 空响应体：该股不出现，交由上层按 missing/stale 处理
 
     const normalized = normalizeCode(id);
-    if (!normalized) continue; // 非 A 股一律忽略
+    if (!normalized) continue; // 非法号段（B 股等）一律忽略
 
     const f = body.split('~');
     if (f.length < 35) continue; // 字段太少，视为无效行

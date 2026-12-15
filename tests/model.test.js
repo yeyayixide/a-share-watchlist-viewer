@@ -3,13 +3,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { normalizeData, defaultData, normalizeNote, SCHEMA_VERSION } = require('../src/main/model.js');
-const { MAX_CAPSULE_CODES } = require('../src/shared/constants.js');
+const { MAX_CAPSULE_CODES, MAX_TOPBAR_CODES } = require('../src/shared/constants.js');
 
 const stock = (over = {}) => ({
   id: 'sh600519',
   code: '600519',
   name: '贵州茅台',
-  categoryId: null,
+  categoryIds: [],
   note: '',
   sort: 1,
   addedAt: '2026-01-01T00:00:00.000Z',
@@ -39,7 +39,7 @@ test('单条非法只丢该条，其余保留', () => {
   const { data, dropped } = normalizeData({
     stocks: [
       stock(),
-      { id: 'bad', code: '510300' }, // 非 A 股
+      { id: 'bad', code: '830799' }, // 非法号段
       stock({ id: 'sz000001', code: '000001', name: '平安银行', sort: 2 }),
     ],
     categories: [],
@@ -82,17 +82,55 @@ test('sort 非法时按数组下标重排', () => {
 test('分类被引用但不存在时股票转为未分类', () => {
   const { data } = normalizeData({
     categories: [],
-    stocks: [stock({ categoryId: 'c_gone' })],
+    stocks: [stock({ categoryIds: ['c_gone'] })],
   });
-  assert.equal(data.stocks[0].categoryId, null);
+  assert.deepEqual(data.stocks[0].categoryIds, []);
 });
 
-test('分类存在时归属保留', () => {
+test('分类存在时归属保留（可多分类）', () => {
+  const { data } = normalizeData({
+    categories: [{ id: 'c_1', name: '核心', sort: 1 }, { id: 'c_2', name: '观察', sort: 2 }],
+    stocks: [stock({ categoryIds: ['c_1', 'c_2', 'c_1'] })],
+  });
+  assert.deepEqual(data.stocks[0].categoryIds, ['c_1', 'c_2']);
+});
+
+test('旧版单值 categoryId 读入时升级为 categoryIds', () => {
   const { data } = normalizeData({
     categories: [{ id: 'c_1', name: '核心', sort: 1 }],
-    stocks: [stock({ categoryId: 'c_1' })],
+    stocks: [stock({ categoryId: 'c_1', categoryIds: undefined })],
   });
-  assert.equal(data.stocks[0].categoryId, 'c_1');
+  assert.deepEqual(data.stocks[0].categoryIds, ['c_1']);
+  assert.equal('categoryId' in data.stocks[0], false);
+  const none = normalizeData({ stocks: [stock({ categoryId: null, categoryIds: undefined })] }).data;
+  assert.deepEqual(none.stocks[0].categoryIds, []);
+});
+
+test('场内基金（ETF/LOF）可入自选，B 股等仍被丢弃', () => {
+  const { data } = normalizeData({
+    stocks: [
+      { id: 'sh510300', code: '510300', name: '沪深300ETF' },
+      { id: 'sz159915', code: '159915', name: '创业板ETF' },
+      { id: 'sh900901', code: '900901', name: 'B股' },
+    ],
+  });
+  assert.deepEqual(data.stocks.map((s) => s.id), ['sh510300', 'sz159915']);
+});
+
+test('topbar.codes 过滤掉不在自选中的 id，且不超过上限', () => {
+  const many = Array.from({ length: 8 }, (_, i) => stock({
+    id: `sh60051${i}`,
+    code: `60051${i}`,
+    sort: i,
+  }));
+  const { data } = normalizeData({
+    stocks: [stock(), ...many],
+    settings: { topbar: { codes: ['sh600519', 'sz999999', ...many.map((s) => s.id)] } },
+  });
+  assert.equal(data.settings.topbar.codes.includes('sz999999'), false);
+  assert.ok(data.settings.topbar.codes.length <= MAX_TOPBAR_CODES);
+  assert.equal(data.settings.topbar.codes[0], 'sh600519');
+  assert.deepEqual(normalizeData({}).data.settings.topbar, { codes: [] });
 });
 
 test('pollWindow：缺省补齐、非法回落、合法保留', () => {

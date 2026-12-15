@@ -48,7 +48,8 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-const fmtPrice = (v) => (v === null || v === undefined ? '--' : v.toFixed(2));
+const isFundCode = (code) => /^(5\d|1[5-8])/.test(String(code ?? ''));
+const fmtPrice = (v, code) => (v === null || v === undefined ? '--' : v.toFixed(isFundCode(code) ? 3 : 2));
 const fmtPct = (v) => {
   if (v === null || v === undefined) return '--';
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
@@ -91,7 +92,7 @@ function renderDetail(stocks, quotes, status) {
       row.appendChild(el('span', 'pct flat', '--'));
     } else {
       const dir = trendClass(quote.changePct);
-      row.appendChild(el('span', 'price', fmtPrice(quote.price)));
+      row.appendChild(el('span', 'price', fmtPrice(quote.price, stock.code)));
       row.appendChild(el('span', `pct ${dir}`, fmtPct(quote.changePct)));
     }
 
@@ -137,7 +138,7 @@ function renderBlocks(stocks, quotes, status, metrics) {
       row.appendChild(part);
     }
 
-    row.title = `${stock.name} ${fmtPrice(quote.price)} ${fmtPct(quote.changePct)}`;
+    row.title = `${stock.name} ${fmtPrice(quote.price, stock.code)} ${fmtPct(quote.changePct)}`;
     body.appendChild(row);
   }
 }

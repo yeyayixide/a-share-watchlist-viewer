@@ -1,9 +1,11 @@
 'use strict';
 
 /**
- * 标的搜索：本地 A 股标的池（约 5581 条）加代码直构候选。
+ * 标的搜索：本地标的池（A 股 + 场内 ETF/LOF，约 7600 条）加代码直构候选。
  *
- * 排序：代码完全相等 > 代码前缀 > 名称包含 > 名称首字。
+ * 排序：代码完全相等 > 名称完全相等 > 代码前缀 > 名称前缀 > 首字母/全拼精确
+ *       > 拼音前缀 > 名称包含 > 拼音包含。
+ * 标的池由 scripts/build-pool.cjs 生成，每条带 py（首字母）与 pyf（全拼）。
  * 池文件读不到时降级为「仅按代码构造候选」，不崩溃。
  */
 
@@ -14,6 +16,8 @@ const DEFAULT_LIMIT = 12;
 
 /** 名称里的空格在池里存在（如「万 科A」），比较时两侧都剥掉 */
 const stripSpaces = (s) => s.replace(/\s+/g, '');
+/** 拼音字段统一小写、去空白 */
+const normPinyin = (s) => (typeof s === 'string' ? s.toLowerCase().replace(/\s+/g, '') : '');
 
 /**
  * @param {{ poolPath: string, logger?: object }} opts
@@ -38,13 +42,16 @@ function createSearch({ poolPath, logger } = {}) {
         pool = raw
           .map((r) => {
             const n = normalizeCode(typeof r?.code === 'string' ? r.code : '');
-            if (!n) return null; // 非 A 股（ETF、B 股等）不进池
+            if (!n) return null; // 非法号段（B 股、非标准代码等）不进池
+            const name = typeof r.name === 'string' ? r.name.trim() : n.code;
             return {
               id: n.id,
               code: n.code,
               market: n.market,
-              name: typeof r.name === 'string' ? r.name.trim() : n.code,
-              key: stripSpaces(typeof r.name === 'string' ? r.name : ''),
+              name,
+              key: stripSpaces(name).toLowerCase(),
+              py: normPinyin(r.py),
+              pyf: normPinyin(r.pyf),
             };
           })
           .filter(Boolean);
@@ -74,7 +81,13 @@ function createSearch({ poolPath, logger } = {}) {
     const max = Number.isInteger(limit) && limit > 0 ? limit : DEFAULT_LIMIT;
     const qLower = q.toLowerCase();
     const qBare = qLower.replace(/^(sh|sz|bj)/, '');
-    const qName = stripSpaces(q);
+    const qName = stripSpaces(q).toLowerCase();
+    // 仅纯数字才参与代码匹配；否则像「sh」剥离前缀后成空串会全量命中
+    const qDigits = /^\d+$/.test(qBare) ? qBare : null;
+    // 仅纯字母参与拼音匹配
+    const qAlpha = /^[a-z]+$/.test(qLower) ? qLower : null;
+    // 字母 + 数字混输（如 hs300 / hs300etf）：前半按拼音、后半按名称里的数字字母原样匹配
+    const mixed = /^([a-z]+)(\d[0-9a-z]*)$/.exec(qLower);
 
     const list = await loadPool();
 
@@ -84,10 +97,26 @@ function createSearch({ poolPath, logger } = {}) {
     const scored = [];
     for (const item of list) {
       let score = 0;
-      if (item.code === qBare) score = 100;
-      else if (item.code.startsWith(qBare)) score = 80;
-      else if (item.key.includes(qName)) score = 60;
-      else if (item.key.startsWith(qName)) score = 70;
+      if (qDigits) {
+        if (item.code === qDigits) score = 100;
+        else if (item.code.startsWith(qDigits)) score = 80;
+      }
+      if (score === 0 && qName) {
+        if (item.key === qName) score = 90;
+        else if (item.key.startsWith(qName)) score = 70;
+        else if (item.key.includes(qName)) score = 60;
+      }
+      if (score === 0 && qAlpha) {
+        if (item.py === qAlpha) score = 76;
+        else if (item.pyf === qAlpha) score = 74;
+        else if (item.py.startsWith(qAlpha)) score = 68;
+        else if (item.pyf.startsWith(qAlpha)) score = 64;
+        else if (item.py.includes(qAlpha)) score = 50;
+      }
+      if (score === 0 && mixed) {
+        const [, letters, rest] = mixed;
+        if (item.key.includes(rest) && (item.py.startsWith(letters) || item.pyf.startsWith(letters))) score = 66;
+      }
       if (score === 0) continue;
       scored.push({ item, score });
     }

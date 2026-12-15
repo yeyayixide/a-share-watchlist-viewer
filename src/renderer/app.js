@@ -61,9 +61,12 @@ const actions = {
   async addStock(code, categoryId) {
     const res = await window.api.addStock(code, categoryId);
     const cat = (state.data?.categories ?? []).find((c) => c.id === categoryId);
-    if (res?.ok) toast(cat ? `已加入自选 · ${cat.name}` : '已加入自选');
-    else if (res.error === 'no-quote') toast('无法获取行情，未加入', 'error');
-    else if (res.error === 'already-exists') toast('已在自选中', 'error');
+    if (res?.ok) {
+      if (res.existed) toast(cat ? `已加入分类 · ${cat.name}` : '已加入');
+      else toast(cat ? `已加入自选 · ${cat.name}` : '已加入自选 · 全部');
+    } else if (res.error === 'no-quote') toast('无法获取行情，未加入', 'error');
+    else if (res.error === 'already-in-category') toast(cat ? `已在「${cat.name}」里` : '已在该分类里', 'error');
+    else if (res.error === 'already-exists') toast('已在自选中，请到对应分类查看', 'error');
     else toast(res.error ?? '加入失败', 'error');
     return res;
   },
@@ -170,7 +173,8 @@ function applyState(payload) {
 function structureSignature(s) {
   const stocks = s.data?.stocks ?? [];
   const cats = s.data?.categories ?? [];
-  return `${stocks.map((x) => `${x.id}:${x.sort}:${x.categoryId ?? ''}:${x.note ?? ''}`).join('|')}#${cats.map((c) => c.id).join(',')}`;
+  const pins = (state.data?.settings?.topbar?.codes ?? []).join(',');
+  return `${stocks.map((x) => `${x.id}:${x.sort}:${(x.categoryIds ?? []).join('+')}:${x.note ?? ''}`).join('|')}#${cats.map((c) => c.id).join(',')}#${pins}`;
 }
 
 let lastSig = '';
@@ -205,7 +209,7 @@ function onQuotePush(payload) {
   } else if (state.view === 'detail' && state.activeStockId) {
     updateDetailQuotes(root, state, actions);
   } else {
-    updateBoardQuotes(root, state);
+    updateBoardQuotes(root, state, actions);
   }
 }
 

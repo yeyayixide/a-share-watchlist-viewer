@@ -92,7 +92,7 @@ const check = (name, cond, detail = '') => {
   const add = await evaluate(c, `(async () => { const r = await window.api.addStock('600519', ${JSON.stringify(catId)}); return r; })()`);
   check('addStock 成功（行情可用）', add.ok === true, JSON.stringify(add).slice(0,200));
   check('返回股票名称来自行情', add.stock?.name === '贵州茅台', add.stock?.name);
-  check('归属到指定分类', add.stock?.categoryId === catId, add.stock?.categoryId);
+  check('归属到指定分类', Array.isArray(add.stock?.categoryIds) && add.stock.categoryIds.includes(catId), JSON.stringify(add.stock?.categoryIds));
 
   log('\n=== 6. 行情渲染 ===');
   const quote = await evaluate(c, `(async () => { const r = await window.api.getState(); const q = r.quotes['sh600519']; return { q, status: r.status['sh600519'], trading: r.trading, lastSuccess: r.lastSuccessAt }; })()`);

@@ -26,7 +26,8 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-const fmtPrice = (v) => (v === null || v === undefined ? '--' : v.toFixed(2));
+const isFundCode = (code) => /^(5\d|1[5-8])/.test(String(code ?? ''));
+const fmtPrice = (v, code) => (v === null || v === undefined ? '--' : v.toFixed(isFundCode(code) ? 3 : 2));
 const fmtPct = (v) => {
   if (v === null || v === undefined) return '--';
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
@@ -96,7 +97,7 @@ function renderHead(stock, state, actions) {
   const quote = state.quotes?.[stock.id] ?? null;
   const status = state.status?.[stock.id] ?? 'missing';
 
-  const price = el('span', 'd-price', quote && status !== 'missing' ? fmtPrice(quote.price) : '--');
+  const price = el('span', 'd-price', quote && status !== 'missing' ? fmtPrice(quote.price, stock.code) : '--');
   if (status === 'stale') price.style.color = 'var(--text-faint)';
   head.appendChild(price);
 
@@ -178,10 +179,10 @@ function renderSummary(stock, state) {
   const missing = status === 'missing' || !quote;
 
   const rows = [
-    ['今开', missing ? '--' : fmtPrice(quote.open)],
-    ['最高', missing ? '--' : fmtPrice(quote.high)],
-    ['最低', missing ? '--' : fmtPrice(quote.low)],
-    ['昨收', missing ? '--' : fmtPrice(quote.prevClose)],
+    ['今开', missing ? '--' : fmtPrice(quote.open, stock.code)],
+    ['最高', missing ? '--' : fmtPrice(quote.high, stock.code)],
+    ['最低', missing ? '--' : fmtPrice(quote.low, stock.code)],
+    ['昨收', missing ? '--' : fmtPrice(quote.prevClose, stock.code)],
     ['成交量', missing ? '--' : fmtVolume(quote.volume)],
     ['成交额', missing ? '--' : fmtAmount(quote.amount)],
     ['行情时间', missing || !quote.quoteTime ? '--' : new Date(quote.quoteTime).toLocaleTimeString('zh-CN')],

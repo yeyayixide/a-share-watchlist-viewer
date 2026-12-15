@@ -10,7 +10,7 @@
 const { dialog, shell, app } = require('electron');
 const { dirname } = require('node:path');
 
-const { IPC, SCHEMA_VERSION, CAPSULE_MODES, CAPSULE_FONT_SIZES, CAPSULE_SQUARE_SIZES } = require('../shared/constants.js');
+const { IPC, SCHEMA_VERSION, CAPSULE_MODES, CAPSULE_FONT_SIZES, CAPSULE_SQUARE_SIZES, MAX_TOPBAR_CODES } = require('../shared/constants.js');
 const { normalizeCode } = require('../shared/codes.js');
 const { normalizeData, normalizeCapsuleBg } = require('./model.js');
 const { computeQuoteStatus } = require('./poller.js');
@@ -118,8 +118,25 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
     const normalized = normalizeCode(input);
     if (!normalized) return fail('invalid-code');
 
+    const targetCat = typeof categoryId === 'string' && categoryId !== '' ? categoryId : null;
     const existing = store.get().stocks.find((s) => s.id === normalized.id);
-    if (existing) return fail('already-exists');
+
+    // 已存在：允许把它再加进别的分类（一只股票可同时在多个分类里），
+    // 但同一分类内不重复；从「全部」页添加不改变归属，直接拒绝
+    if (existing) {
+      if (targetCat === null) return fail('already-exists');
+      if (existing.categoryIds.includes(targetCat)) return fail('already-in-category');
+      if (!store.get().categories.some((c) => c.id === targetCat)) return fail('no-category');
+      let updated = existing;
+      await store.mutate((draft) => {
+        const stock = draft.stocks.find((s) => s.id === normalized.id);
+        if (!stock) throw new Error('not-found');
+        if (!stock.categoryIds.includes(targetCat)) stock.categoryIds.push(targetCat);
+        updated = { ...stock, categoryIds: [...stock.categoryIds] };
+      });
+      broadcastState();
+      return ok({ existed: true, stock: updated });
+    }
 
     // 加入前必须拿到一次有效行情，避免加入死代码（规格 6.2）
     const fetched = await poller.fetchOnce([normalized.id]);
@@ -132,13 +149,13 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
     let added = null;
     await store.mutate((draft) => {
       if (draft.stocks.some((s) => s.id === normalized.id)) throw new Error('already-exists');
-      const categoryExists = draft.categories.some((c) => c.id === categoryId);
+      const categoryExists = targetCat !== null && draft.categories.some((c) => c.id === targetCat);
       const maxSort = draft.stocks.reduce((m, s) => Math.max(m, s.sort), 0);
       added = {
         id: normalized.id,
         code: normalized.code,
         name: quote.name || normalized.code,
-        categoryId: categoryExists ? categoryId : null,
+        categoryIds: categoryExists ? [targetCat] : [],
         note: '',
         sort: maxSort + 1,
         addedAt: new Date().toISOString(),
@@ -156,8 +173,11 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
       const before = draft.stocks.length;
       draft.stocks = draft.stocks.filter((s) => s.id !== id);
       removed = draft.stocks.length !== before;
-      // 同时从胶囊显示列表移除，避免悬空引用
+      // 同时从胶囊显示列表与顶栏自选条移除，避免悬空引用
       draft.settings.capsule.codes = draft.settings.capsule.codes.filter((c) => c !== id);
+      if (draft.settings.topbar?.codes) {
+        draft.settings.topbar.codes = draft.settings.topbar.codes.filter((c) => c !== id);
+      }
     });
     broadcastState();
     return removed ? ok() : fail('not-found');
@@ -169,9 +189,16 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
       const stock = draft.stocks.find((s) => s.id === id);
       if (!stock) throw new Error('not-found');
       if (Object.prototype.hasOwnProperty.call(patch, 'note')) stock.note = patch.note;
+      // 多分类：整组覆盖，过滤掉不存在的分类并去重
+      if (Object.prototype.hasOwnProperty.call(patch, 'categoryIds')) {
+        const ids = Array.isArray(patch.categoryIds) ? patch.categoryIds : [];
+        const valid = ids.filter((x) => typeof x === 'string' && draft.categories.some((c) => c.id === x));
+        stock.categoryIds = [...new Set(valid)];
+      }
+      // 兼容旧字段：单值语义（null 表示移出全部分类）
       if (Object.prototype.hasOwnProperty.call(patch, 'categoryId')) {
-        const exists = patch.categoryId === null || draft.categories.some((c) => c.id === patch.categoryId);
-        stock.categoryId = exists ? patch.categoryId : null;
+        const exists = typeof patch.categoryId === 'string' && draft.categories.some((c) => c.id === patch.categoryId);
+        stock.categoryIds = exists ? [patch.categoryId] : [];
       }
       if (Object.prototype.hasOwnProperty.call(patch, 'name')) stock.name = patch.name;
     });
@@ -226,9 +253,9 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
   handle(IPC.DELETE_CATEGORY, async (id) => {
     await store.mutate((draft) => {
       draft.categories = draft.categories.filter((c) => c.id !== id);
-      // 其下股票转未分类，股票本身不删（规格 4.2）
+      // 从各分类中剔除该分类；股票本身不删（规格 4.2），失去全部分类的股票回到「全部」
       for (const s of draft.stocks) {
-        if (s.categoryId === id) s.categoryId = null;
+        s.categoryIds = (s.categoryIds ?? []).filter((x) => x !== id);
       }
     });
     broadcastState();
@@ -280,6 +307,13 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
           draft.settings.capsule.codes = patch.capsule.codes;
         }
       }
+      if (patch.topbar && typeof patch.topbar === 'object' && Array.isArray(patch.topbar.codes)) {
+        draft.settings.topbar = {
+          codes: patch.topbar.codes
+            .filter((x) => typeof x === 'string' && draft.stocks.some((s) => s.id === x))
+            .slice(0, MAX_TOPBAR_CODES),
+        };
+      }
     });
 
     // 可见性变化驱动轮询节奏
@@ -290,8 +324,9 @@ function registerIpc({ ipcMain, store, poller, search, charts, windows, scope, a
       poller.setWindow?.(settings.pollWindow);
     }
 
-    // 胶囊里的标的变了要立刻取数，否则新加的那只要等下一轮
-    if (patch.capsule && Array.isArray(patch.capsule.codes)) {
+    // 胶囊 / 顶栏自选条的标的变了要立刻取数，否则新加的那只要等下一轮
+    if ((patch.capsule && Array.isArray(patch.capsule.codes))
+      || (patch.topbar && Array.isArray(patch.topbar.codes))) {
       poller.refreshNow({ force: true }).catch(() => {});
     }
 

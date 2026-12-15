@@ -80,9 +80,28 @@ test('字段数明显不足的残缺行被丢弃', () => {
   assert.equal(m.has('sh600519'), false);
 });
 
-test('非 A 股代码被忽略', () => {
-  const m = parseTencentSnapshot('v_sh510300="1~沪深300ETF~510300~4.0~3.9~3.95";');
-  assert.equal(m.has('sh510300'), false);
+test('非法号段（B 股等）被忽略，场内 ETF 正常解析', () => {
+  assert.equal(parseTencentSnapshot('v_sh900901="1~云赛B股~900901~1.0~1.0~1.0";').has('sh900901'), false);
+
+  const fields = new Array(88).fill('');
+  fields[1] = '沪深300ETF华泰柏瑞';
+  fields[2] = '510300';
+  fields[3] = '4.056';
+  fields[4] = '4.070';
+  fields[6] = '1381537';
+  fields[30] = '20261215095932';
+  fields[31] = '-0.014';
+  fields[32] = '-0.34';
+  fields[33] = '4.062';
+  fields[34] = '4.048';
+  fields[37] = '56052';
+  const q = parseTencentSnapshot(`v_sh510300="${fields.join('~')}";`).get('sh510300');
+  assert.ok(q, 'ETF 应被解析');
+  assert.equal(q.name, '沪深300ETF华泰柏瑞');
+  assert.equal(q.price, 4.056, '基金三位小数不截断');
+  assert.equal(q.changePct, -0.34);
+  assert.equal(q.volume, 1381537 * 100, '基金成交量按手 ×100');
+  assert.equal(q.amount, 56052 * 10000);
 });
 
 test('空/垃圾输入返回空 Map 而不抛错', () => {

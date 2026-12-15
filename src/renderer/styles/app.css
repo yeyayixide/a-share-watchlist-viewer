@@ -70,6 +70,23 @@ html, body {
 
 .topbar-spacer { flex: 1 1 auto; }
 
+/* 顶栏右侧自选条：紧凑显示选中的股票（名称 / 现价 / 涨跌幅） */
+.topbar-pins { display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.topbar-pins:empty { display: none; }
+.pin {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 3px 10px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md);
+  color: var(--text); font: inherit; font-size: var(--fs-sm, 13px); cursor: pointer; white-space: nowrap;
+}
+.pin:hover { border-color: var(--accent); }
+.pin .pin-name { color: var(--text-dim); max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
+.pin .pin-price { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.pin .pin-pct { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.pin .pin-pct.up { color: var(--up); }
+.pin .pin-pct.down { color: var(--down); }
+.pin .pin-pct.flat { color: var(--text-faint); }
+
 .btn {
   appearance: none;
   border: 1px solid var(--border);
@@ -316,6 +333,8 @@ tr:hover .row-actions { opacity: 1; }
 }
 .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
 .icon-btn.is-danger:hover { color: var(--danger); border-color: var(--danger); }
+.icon-btn.is-on { color: var(--accent); border-color: var(--accent); }
+.icon-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* 空态 */
 .empty {

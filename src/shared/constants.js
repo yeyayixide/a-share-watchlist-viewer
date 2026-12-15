@@ -38,6 +38,9 @@ const DEFAULT_POLL_MS = 1000;
 /** 胶囊最多显示的标的数 */
 const MAX_CAPSULE_CODES = 8;
 
+/** 顶栏右侧自选条最多显示的标的数 */
+const MAX_TOPBAR_CODES = 4;
+
 /** 胶囊显示样式：明细（名称+价格+涨跌幅）/ 方块（涨跌幅方块，不显示名称） */
 const CAPSULE_MODES = ['detail', 'blocks'];
 
@@ -193,6 +196,7 @@ module.exports = {
   POLL_OPTIONS,
   DEFAULT_POLL_MS,
   MAX_CAPSULE_CODES,
+  MAX_TOPBAR_CODES,
   CAPSULE_MODES,
   CAPSULE_FONT_SIZES,
   CAPSULE_SQUARE_SIZES,
