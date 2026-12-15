@@ -591,6 +591,20 @@ function showStockMenu(ev, stock, state, actions) {
   }
   menu.appendChild(pinItem);
 
+  // 多分类股票：行内「删除」只解当前分类，这里保留一条彻底删除的入口
+  if (idsOf(stock).length > 1) {
+    const del = el('button', 'is-danger', '从自选彻底删除');
+    del.onclick = async () => {
+      closeCtxMenu();
+      const names = idsOf(stock)
+        .map((id) => (state.data?.categories ?? []).find((c) => c.id === id)?.name ?? id)
+        .join('、');
+      if (!(await confirmDialog(`从自选中移除「${stock.name}」？\n\n将同时从「${names}」中删除。`))) return;
+      await actions.removeStock(stock.id);
+    };
+    menu.appendChild(del);
+  }
+
   document.body.appendChild(menu);
 
   const closer = (e) => {
@@ -685,10 +699,26 @@ function renderNoteCell(stock, state, actions) {
     openCategoryMenu(state, moveBtn, stock, actions);
   };
 
+  // 在分类页删除：只解除该分类的归属；已经是最后一个分类（或在「全部」页）才真正删股票
   const delBtn = el('button', 'icon-btn is-danger', '删除');
+  delBtn.title = '从当前分类移除；若只在最后一个分类，则从自选彻底删除';
   delBtn.onclick = async (ev) => {
     ev.stopPropagation();
-    if (!(await confirmDialog(`从自选中移除「${stock.name}」？`))) return;
+    const tabId = currentCategoryId(state);
+    const others = idsOf(stock).filter((id) => id !== tabId);
+    const catName = (state.data?.categories ?? []).find((c) => c.id === tabId)?.name ?? '';
+    if (tabId && others.length > 0) {
+      const names = others
+        .map((id) => (state.data?.categories ?? []).find((c) => c.id === id)?.name ?? id)
+        .join('、');
+      if (!(await confirmDialog(`从「${catName}」中移除「${stock.name}」？\n\n仍保留在：${names}`))) return;
+      await actions.updateStock(stock.id, { categoryIds: others });
+      return;
+    }
+    const message = tabId
+      ? `从自选中移除「${stock.name}」？\n\n它当前只在「${catName}」里，将彻底删除。`
+      : `从自选中移除「${stock.name}」？`;
+    if (!(await confirmDialog(message))) return;
     await actions.removeStock(stock.id);
   };
 
