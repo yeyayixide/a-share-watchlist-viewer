@@ -243,7 +243,7 @@ table.quotes {
   table-layout: fixed; /* 列宽可控，避免名称列吃掉行情列空间 */
 }
 
-/* 列宽：代码 / 名称 / 现价 / 涨跌幅 / 涨跌额 / 成交额 / 备注 */
+/* 列宽：代码 / 名称 / 现价 / 涨跌幅 / 涨跌额 / 成交额 / 备注 / 操作 */
 table.quotes col.col-code { width: 88px; }
 table.quotes col.col-name { width: 22%; min-width: 120px; }
 table.quotes col.col-price { width: 128px; }
@@ -251,6 +251,7 @@ table.quotes col.col-pct { width: 100px; }
 table.quotes col.col-chg { width: 96px; }
 table.quotes col.col-amount { width: 108px; }
 table.quotes col.col-note { width: auto; }
+table.quotes col.col-ops { width: 56px; }
 
 table.quotes thead th {
   position: sticky;
@@ -268,7 +269,8 @@ table.quotes thead th {
 }
 table.quotes thead th:first-child,
 table.quotes thead th:nth-child(2) { text-align: left; }
-table.quotes thead th:last-child { text-align: left; }
+table.quotes thead th:nth-last-child(2) { text-align: left; } /* 备注 */
+table.quotes thead th:last-child { text-align: right; } /* 操作 */
 
 /* 可排序表头：箭头常驻占位，未排序时不可见，避免列宽跳动 */
 table.quotes thead th.th-sort { cursor: pointer; }
@@ -297,7 +299,8 @@ table.quotes td {
 }
 table.quotes td:first-child,
 table.quotes td:nth-child(2) { text-align: left; }
-table.quotes td:last-child { text-align: left; }
+table.quotes td.note-cell { text-align: left; overflow: hidden; }
+table.quotes td.ops-cell { text-align: right; }
 
 .code {
   font-family: var(--font-num);
@@ -348,26 +351,32 @@ table.quotes td:last-child { text-align: left; }
 .badge.is-closed { color: var(--text-faint); border-color: var(--border-strong); }
 .badge.is-stale { color: var(--warn); border-color: var(--warn); }
 
-/* 备注角标 */
+/* 备注：占满备注列，放不下省略号截断，点击弹框看全文 */
 .note-flag {
-  display: inline-block;
-  max-width: 160px;
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: middle;
   font-size: var(--fs-sm);
   color: var(--text-dim);
   white-space: nowrap;
+  cursor: pointer;
 }
+.note-flag:hover { color: var(--text); text-decoration: underline; }
 
-/* 行操作 */
+/* 行操作：收在最右侧的「...」按钮里 */
 .row-actions {
   display: flex;
-  gap: var(--sp-1);
-  opacity: 0;
-  transition: opacity 0.12s;
+  justify-content: flex-end;
+  align-items: center;
 }
-tr:hover .row-actions { opacity: 1; }
+.row-actions .more-btn {
+  opacity: 0.55;
+  letter-spacing: 1px;
+  min-width: 28px;
+}
+tr:hover .row-actions .more-btn,
+.row-actions .more-btn:hover { opacity: 1; }
 
 .icon-btn {
   appearance: none;
@@ -730,7 +739,48 @@ input[type="time"]:disabled { opacity: 0.5; }
 }
 .ctx-menu button:hover { background: var(--surface-hover); }
 .ctx-menu button.is-danger { color: var(--danger); }
+.ctx-menu button:disabled { opacity: 0.4; cursor: not-allowed; }
 .ctx-menu .sep { height: 1px; background: var(--border); margin: var(--sp-1) 0; }
+
+/* 备注全文弹框 */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.modal-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  min-width: 300px;
+  max-width: 560px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-3);
+  gap: var(--sp-2);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.modal-title { font-size: var(--fs-sm); color: var(--text-dim); }
+.modal-body {
+  font-size: var(--fs-md);
+  color: var(--text);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+  user-select: text;
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

@@ -483,7 +483,8 @@ const SORT_COLUMNS = [
   { key: 'changePct', label: '涨跌幅', type: 'num' },
   { key: 'change', label: '涨跌额', type: 'num' },
   { key: 'amount', label: '成交额', type: 'num' },
-  { key: null, label: '备注 / 操作' },
+  { key: null, label: '备注' },
+  { key: null, label: '操作' },
 ];
 
 /** 当前排序；key 为 null 时按自选里的原始顺序（sort 字段） */
@@ -574,7 +575,7 @@ function renderTable(state, actions) {
 
   // 列宽由 CSS 的 col 规则控制，避免名称列挤压行情列
   const colgroup = el('colgroup');
-  for (const cls of ['col-code', 'col-name', 'col-price', 'col-pct', 'col-chg', 'col-amount', 'col-note']) {
+  for (const cls of ['col-code', 'col-name', 'col-price', 'col-pct', 'col-chg', 'col-amount', 'col-note', 'col-ops']) {
     colgroup.appendChild(el('col', cls));
   }
   table.appendChild(colgroup);
@@ -621,10 +622,11 @@ function renderRow(stock, state, actions) {
   tr.appendChild(chgTd);
   tr.appendChild(amtTd);
 
-  tr.appendChild(renderNoteCell(stock, state, actions));
+  tr.appendChild(renderNoteCell(stock));
+  tr.appendChild(renderOpsCell(stock, state, actions));
 
   tr.onclick = (ev) => {
-    if (ev.target.closest('.row-actions')) return;
+    if (ev.target.closest('.ops-cell')) return;
     actions.setView('detail', stock.id);
   };
 
@@ -753,82 +755,148 @@ function paintQuoteCells(priceTd, pctTd, chgTd, amtTd, quote, status, state, cod
   }
 }
 
-function renderNoteCell(stock, state, actions) {
-  const td = el('td');
-  td.className = 'note-cell';
-
+/** 备注列：只展示备注；显示不下时点击弹框看全文 */
+function renderNoteCell(stock) {
+  const td = el('td', 'note-cell');
   if (stock.note) {
     const flag = el('span', 'note-flag', stock.note.replace(/\n/g, ' '));
-    flag.title = stock.note;
+    flag.title = '点击查看完整备注';
+    flag.onclick = (ev) => {
+      ev.stopPropagation();
+      showNoteDialog(stock);
+    };
     td.appendChild(flag);
   }
+  return td;
+}
 
+/** 操作列：收在最右边的「...」按钮里，与备注完全分开 */
+function renderOpsCell(stock, state, actions) {
+  const td = el('td', 'ops-cell');
   const ops = el('div', 'row-actions');
-
-  const noteBtn = el('button', 'icon-btn', '备注');
-  noteBtn.onclick = async (ev) => {
+  const moreBtn = el('button', 'icon-btn more-btn', '...');
+  moreBtn.title = '更多操作';
+  moreBtn.onclick = (ev) => {
     ev.stopPropagation();
-    const value = await promptInline('备注', stock.note);
-    if (value === null) return;
-    await actions.updateStock(stock.id, { note: value });
+    showRowMenu(moreBtn, stock, state, actions);
+  };
+  ops.appendChild(moreBtn);
+  td.appendChild(ops);
+  return td;
+}
+
+/** 备注编辑：行内输入框 */
+async function editNote(stock, actions) {
+  const value = await promptInline('备注', stock.note);
+  if (value === null) return;
+  await actions.updateStock(stock.id, { note: value });
+}
+
+/** 删除当前行：分类页只解除该分类归属；最后一个分类或在「全部」页才彻底删除 */
+async function deleteRowAction(stock, state, actions) {
+  const tabId = currentCategoryId(state);
+  const others = idsOf(stock).filter((id) => id !== tabId);
+  const catName = (state.data?.categories ?? []).find((c) => c.id === tabId)?.name ?? '';
+  if (tabId && others.length > 0) {
+    const names = others
+      .map((id) => (state.data?.categories ?? []).find((c) => c.id === id)?.name ?? id)
+      .join('、');
+    if (!(await confirmDialog(`从「${catName}」中移除「${stock.name}」？\n\n仍保留在：${names}`))) return;
+    await actions.updateStock(stock.id, { categoryIds: others });
+    return;
+  }
+  const message = tabId
+    ? `从自选中移除「${stock.name}」？\n\n它当前只在「${catName}」里，将彻底删除。`
+    : `从自选中移除「${stock.name}」？`;
+  if (!(await confirmDialog(message))) return;
+  await actions.removeStock(stock.id);
+}
+
+/** 行内「...」菜单：备注 / 顶栏 / 改分类 / 删除 */
+function showRowMenu(anchor, stock, state, actions) {
+  closeCtxMenu();
+  const menu = el('div', 'ctx-menu');
+  const rect = anchor.getBoundingClientRect();
+  const x = Math.max(8, Math.min(rect.left, window.innerWidth - 170));
+  const y = rect.bottom + 4;
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+
+  const mk = (label, onClick, opts = {}) => {
+    const b = el('button', opts.danger ? 'is-danger' : '', label);
+    if (opts.disabled) {
+      b.disabled = true;
+      if (opts.title) b.title = opts.title;
+    } else {
+      b.onclick = () => { closeCtxMenu(); onClick(); };
+    }
+    menu.appendChild(b);
   };
 
-  // 顶栏右侧自选条：一键把该股固定在顶栏右侧（最多 MAX_TOPBAR_CODES 只）
+  mk('备注', () => editNote(stock, actions));
+
+  // 顶栏右侧自选条（最多 MAX_TOPBAR_CODES 只）
   const pinCodes = state.data?.settings?.topbar?.codes ?? [];
   const pinned = pinCodes.includes(stock.id);
   const pinFull = !pinned && pinCodes.length >= MAX_TOPBAR_CODES;
-  const pinBtn = el('button', 'icon-btn' + (pinned ? ' is-on' : ''), pinned ? '已钉顶栏' : '顶栏');
-  pinBtn.title = pinned
-    ? '点击取消顶栏显示'
-    : pinFull
-      ? `顶栏最多 ${MAX_TOPBAR_CODES} 只，先在顶栏取消一只`
-      : '显示在顶栏右侧';
-  if (pinFull) {
-    pinBtn.disabled = true;
-  } else {
-    pinBtn.onclick = async (ev) => {
-      ev.stopPropagation();
-      const next = pinned ? pinCodes.filter((id) => id !== stock.id) : [...pinCodes, stock.id];
-      await actions.updateSettings({ topbar: { codes: next.slice(0, MAX_TOPBAR_CODES) } });
-    };
+  mk(pinned ? '取消顶栏显示' : '显示在顶栏右侧', async () => {
+    const next = pinned ? pinCodes.filter((id) => id !== stock.id) : [...pinCodes, stock.id];
+    await actions.updateSettings({ topbar: { codes: next.slice(0, MAX_TOPBAR_CODES) } });
+  }, {
+    disabled: pinFull,
+    title: pinFull ? `顶栏最多 ${MAX_TOPBAR_CODES} 只，先在顶栏取消一只` : '',
+  });
+
+  mk('改分类', () => openCategoryMenu(state, anchor, stock, actions));
+
+  menu.appendChild(el('div', 'sep'));
+  mk('删除', () => deleteRowAction(stock, state, actions), { danger: true });
+
+  document.body.appendChild(menu);
+
+  // 贴近窗口底部时向上翻转
+  const h = menu.offsetHeight;
+  if (y + h > window.innerHeight - 8) {
+    menu.style.top = `${Math.max(8, rect.top - h - 4)}px`;
   }
 
-  const moveBtn = el('button', 'icon-btn', '改分类');
-  moveBtn.onclick = (ev) => {
-    ev.stopPropagation();
-    openCategoryMenu(state, moveBtn, stock, actions);
+  const closer = (e) => {
+    if (!menu.contains(e.target)) { closeCtxMenu(); document.removeEventListener('mousedown', closer); }
   };
-
-  // 在分类页删除：只解除该分类的归属；已经是最后一个分类（或在「全部」页）才真正删股票
-  const delBtn = el('button', 'icon-btn is-danger', '删除');
-  delBtn.title = '从当前分类移除；若只在最后一个分类，则从自选彻底删除';
-  delBtn.onclick = async (ev) => {
-    ev.stopPropagation();
-    const tabId = currentCategoryId(state);
-    const others = idsOf(stock).filter((id) => id !== tabId);
-    const catName = (state.data?.categories ?? []).find((c) => c.id === tabId)?.name ?? '';
-    if (tabId && others.length > 0) {
-      const names = others
-        .map((id) => (state.data?.categories ?? []).find((c) => c.id === id)?.name ?? id)
-        .join('、');
-      if (!(await confirmDialog(`从「${catName}」中移除「${stock.name}」？\n\n仍保留在：${names}`))) return;
-      await actions.updateStock(stock.id, { categoryIds: others });
-      return;
-    }
-    const message = tabId
-      ? `从自选中移除「${stock.name}」？\n\n它当前只在「${catName}」里，将彻底删除。`
-      : `从自选中移除「${stock.name}」？`;
-    if (!(await confirmDialog(message))) return;
-    await actions.removeStock(stock.id);
+  const onKey = (e) => {
+    if (e.key === 'Escape') { closeCtxMenu(); document.removeEventListener('keydown', onKey); }
   };
+  setTimeout(() => {
+    document.addEventListener('mousedown', closer);
+    document.addEventListener('keydown', onKey);
+  }, 0);
+}
 
-  ops.appendChild(noteBtn);
-  ops.appendChild(pinBtn);
-  ops.appendChild(moveBtn);
-  ops.appendChild(delBtn);
-  td.appendChild(ops);
+/** 备注全文弹框：点击备注文字弹出，点遮罩 / 关闭 / Esc 关闭 */
+function showNoteDialog(stock) {
+  const mask = el('div', 'modal-mask');
+  const card = el('div', 'modal-card');
 
-  return td;
+  const head = el('div', 'modal-head');
+  head.appendChild(el('span', 'modal-title', `${stock.name} · 备注`));
+  const closeBtn = el('button', 'icon-btn', '关闭');
+  head.appendChild(closeBtn);
+  card.appendChild(head);
+
+  const body = el('div', 'modal-body', stock.note);
+  card.appendChild(body);
+
+  mask.appendChild(card);
+  document.body.appendChild(mask);
+
+  const close = () => {
+    mask.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  closeBtn.onclick = close;
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+  document.addEventListener('keydown', onKey);
 }
 
 /* ---------------------------------------------------------------- 拖拽排序 */
