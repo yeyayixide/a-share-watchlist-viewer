@@ -10,3 +10,4 @@ dist-new/
 data.json
 *.corrupt-*
 .superpowers/
+dist-v2/
