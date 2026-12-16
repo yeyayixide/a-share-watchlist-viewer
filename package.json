@@ -15,6 +15,10 @@
   },
   "build": {
     "appId": "com.dsh.stockwatch",
+    "files": [
+      "src/**/*",
+      "assets/**/*"
+    ],
     "win": {
       "icon": "assets/icon.ico"
     }
